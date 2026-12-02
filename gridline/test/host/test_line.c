@@ -149,14 +149,27 @@ void test_line(void)
     STATE_IS(&s, LS_BUSY);
     CHECK(s.l.tone == TONE_BUSY, "tone %s", tone_name(s.l.tone));
 
-    g_test = "line vacant number";
+    g_test = "line other number";                          // ends on a gap: outside calls (stage 4), reorder now
     sim_init(&s, NULL);
     off_hook(&s);
-    press(&s, "5", 70, 70);
+    press(&s, "92535550100", 70, 70);
+    STATE_IS(&s, LS_DIGITS);
+    CHECK(s.routes == 0, "routed before the gap");
+    run(&s, 3500);
+    STATE_IS(&s, LS_DIGITS);
+    run(&s, 1000);
     STATE_IS(&s, LS_REORDER);
-    CHECK(s.last_route == ROUTE_REORDER, "route %d", s.last_route);
+    CHECK(s.last_route == ROUTE_REORDER && !strcmp(s.digits, "92535550100"), "route %d, digits \"%s\"",
+          s.last_route, s.digits);
     press(&s, "55", 70, 70);
-    CHECK(s.nd == 1, "digits after the number was complete were taken (%s)", s.digits);
+    CHECK(s.nd == 11, "digits after the number was complete were taken (%s)", s.digits);
+
+    g_test = "line prefix of a number";                    // "30" then a gap: not 300
+    sim_init(&s, NULL);
+    off_hook(&s);
+    press(&s, "30", 70, 70);
+    run(&s, 4100);
+    STATE_IS(&s, LS_REORDER);
 
     g_test = "line pulse 201";
     sim_init(&s, NULL);
@@ -171,12 +184,15 @@ void test_line(void)
     pulse(&s, "300");
     STATE_IS(&s, LS_RINGBACK);
 
-    g_test = "line slow dialing";
+    g_test = "line slow dialing";                         // up to the 4 s gap
     sim_init(&s, NULL);
     off_hook(&s);
-    press(&s, "30", 100, 100);
-    run(&s, 5000);
-    STATE_IS(&s, LS_REORDER);
+    press(&s, "3", 100, 100);
+    run(&s, 3600);
+    press(&s, "0", 100, 100);                              // 3.7 s between digits: still one number
+    run(&s, 3600);
+    press(&s, "0", 100, 100);
+    STATE_IS(&s, LS_RINGBACK);
 
     g_test = "line dial tone timeout";
     sim_init(&s, NULL);

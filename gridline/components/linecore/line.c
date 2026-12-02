@@ -3,11 +3,13 @@
 #include <stdio.h>
 #include <string.h>
 
-// Stage 1's numbers, after docs/serial-link.md: the Pi's modem (the ESP32's own modem from stage 2) and Claude's
-// voice ring with nobody to answer yet; the line's own number is busy, as calling yourself is.
+// The spec's dial plan as far as stage 1 goes: 300 (the modem, stage 2) and 252 (Claude, stage 5) ring with nobody
+// to answer yet.  201, the line's own number in docs/serial-link.md, is busy, as calling yourself is: it gives the
+// GRiD's X4 a busy tone to find.  Any other number ends after a short gap and will go out through the cell phone
+// (stage 4); for now it gets reorder.
 const plan_entry_t line_default_plan[] = {
     {"300", ROUTE_RINGBACK, "modem (stage 2)"},
-    {"252", ROUTE_RINGBACK, "Claude voice (later)"},
+    {"252", ROUTE_RINGBACK, "Claude voice (stage 5)"},
     {"201", ROUTE_BUSY, "this line"},
     {NULL, 0, NULL},
 };
@@ -23,7 +25,7 @@ void line_default_cfg(line_cfg_t *c)
     c->fr_rest = 0;
     c->ringtrip_ms = 60;
     c->dialtone_ms = 30000;
-    c->interdigit_ms = 5000;
+    c->interdigit_ms = 4000;
     c->tone_ms = 60000;
     c->ring_cycles = 10;
     c->plan = line_default_plan;
@@ -32,16 +34,11 @@ void line_default_cfg(line_cfg_t *c)
 
 int line_plan_match(const plan_entry_t *plan, const char *digits, route_t *route, const char **what)
 {
-    size_t n = strlen(digits);
-    int prefix = 0;
-    for (const plan_entry_t *e = plan; e && e->number; e++) {
+    for (const plan_entry_t *e = plan; e && e->number; e++)
         if (!strcmp(e->number, digits)) { *route = e->route; *what = e->what; return 1; }
-        if (strlen(e->number) > n && !strncmp(e->number, digits, n)) prefix = 1;
-    }
-    if (prefix) return 0;
     *route = ROUTE_REORDER;
-    *what = "no such number";
-    return 1;
+    *what = "outside call (cell phone, stage 4)";
+    return 0;
 }
 
 static void emit(line_t *l, line_event_t *e)

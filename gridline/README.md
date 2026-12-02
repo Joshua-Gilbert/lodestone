@@ -1,9 +1,13 @@
 # GRIDLINE: a phone line for the GRiD, stage 1
 
-GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ESP32-A1S) with a KS0835F SLIC. The GRiD's
+The spec is the project doc "GRIDLINE: an ESP32 phone line for the GRiD's modem, the red 2500, Claude and the cell
+phone". GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ESP32-A1S) with a KS0835F SLIC. The GRiD's
 Option 331 modem and the WE 2500 plug into it as if it were the phone company. Later stages make it the far end of
-the call: a modem at 300, 1200 and 2400 baud for the Claude link (in place of the HT802, Asterisk and the USB modem in
-`docs/serial-link.md`), Bluetooth calls, and Claude's voice.
+the call:
+- a modem at 300, 1200 and 2400 baud for the Claude link, in place of the HT802, Asterisk and the USB modem in
+  `docs/serial-link.md`;
+- outside calls through the cell phone over Bluetooth HFP;
+- Claude's voice.
 
 Stage 1 is the exchange alone:
 - dial tone when the phone goes off-hook;
@@ -14,18 +18,18 @@ Stage 1 is the exchange alone:
 
 ## Stage 1 dial plan
 
-This is a placeholder until the spec's dial plan replaces it.
+This is the spec's dial plan, as far as stage 1 goes. A full match ends the number at once. Any other number ends
+after a 4 s gap.
 
-| Number | Result | Why |
+| Number | Stage 1 | Later |
 |---|---|---|
-| 300 | ringback, no answer | the Claude link's modem (stage 2) |
-| 252 | ringback, no answer | Claude's voice (later) |
-| 201 | busy | the line itself |
-| anything else | reorder (fast busy), as soon as no number can match | |
+| 300 | ringback, no answer | the ESP32 answers as the modem (stage 2) |
+| 252 ("CLA") | ringback, no answer | Claude's voice service (stage 5) |
+| 201 | busy | (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
+| 9 + number, or any other | reorder after the gap | an outside call through the cell phone (stage 4) |
 
 Other timings:
 - **No digits:** dial tone for 30 s, then reorder.
-- **Unfinished number:** 5 s after the last digit, the digits so far are routed (reorder).
 - **Busy, reorder or ringback:** after 60 s the line goes silent until the phone hangs up.
 
 ## Safety
@@ -82,8 +86,11 @@ so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are fre
 Notes:
 - **Variant 7:** RM goes to IO22 and F/R to IO19 as above, and SHK goes to **IO21**. Choose the variant in
   menuconfig (below), and the pin defaults follow.
-- **PD:** the module pulls PD up to its own supply. A GPIO wired straight to PD would see 5 V when released. If
-  power-down is wanted later, use a 2N7000: drain on PD, source on GND, gate on IO18 with 100 k to GND.
+- **PD:** the spec allows an open-drain GPIO that only pulls PD low. But if the module pulls PD up to its own 5 V,
+  a released GPIO would see 5 V, over the ESP32's 3.6 V limit. Measure PD open-circuit with the module at 5 V:
+  - about 3.3 V or less: an open-drain GPIO (IO18) is fine;
+  - about 5 V: use a 2N7000 (drain on PD, source on GND, gate on IO18 with 100 k to GND).
+  Stage 1 doesn't use PD.
 - **The SHK divider:** 5 V × 2.2 / 3.2 = 3.4 V, which is within the ESP32's limit. If SHK only reaches about 3.3 V,
   leave the 2.2 k out, or the ESP32 sees about 2.3 V and may miss it.
 - **KEY4:** it shorts IO23 to ground. With the phone off-hook, pressing KEY4 reads as a break: a dial pulse, a flash
@@ -197,7 +204,9 @@ under the address and undefined-behaviour sanitizers:
 5. **Pulse:** tap the hookswitch 2 times, pause, 10 times, pause, 1 time, or press KEY4 in the same pattern. Each
    tap must be a quick break of 30–120 ms. The digits come out as `DIGIT n (pulse)`.
 6. **Ringback:** dial `300`. Ringback plays at 2 s on, 4 s off. Dialing `5` gives reorder at once.
-7. **Ringing:** hang up and run `ring 3`.
+7. **Ringing:** hang up and run `ring 3`. Do it first with the 2500 alone, then with the GRiD's modem in parallel.
+   The datasheet gives no REN, so this is the spec's open question: is about 46 V rms enough for the bell with both
+   on the line? Watch the 5 V supply's current peaks while ringing, too.
    - On the scope: 20 Hz bursts of about 130 V p-p, 2 s on, 4 s off. RM (IO22) is high only during bursts.
    - Lift the handset mid-burst. The console prints `RING answered: stopped N ms after SHK` with N around 60. On the
      scope, trigger on SHK (IO23) rising and check that RM falls well within 500 ms.
@@ -205,7 +214,9 @@ under the address and undefined-behaviour sanitizers:
      `GRIDLINE_RINGTRIP_MS` (60 ms by default).
 8. **Timeouts:** leave the handset off: reorder after 30 s, then silence after 60 s more.
 
-The tones can be checked with the scope's FFT. The 2755AP doesn't go down to the voice band.
+For the tones' spectrum, use the 7L5 with the L3-1, which covers the voice band; the 2755AP starts far above it.
+On VR or TIP–RING, look for each tone's pair at the right levels and nothing else, and look at 1004 Hz for
+harmonics. The scope's FFT will do for a quick look.
 
 ### 3. With the GRiD
 

@@ -19,7 +19,7 @@ typedef enum {
     LS_DIGITS,          // collecting the number
     LS_RINGBACK,        // the number rings (stage 1: nobody answers)
     LS_BUSY,
-    LS_REORDER,         // no such number, or too slow dialing
+    LS_REORDER,         // a number not in the plan (outside calls come in stage 4)
     LS_ANSWERED,        // picked up while ringing
     LS_LOCKOUT,         // off-hook too long without hanging up: silence till on-hook
     LS_COUNT
@@ -69,7 +69,7 @@ typedef struct {
     int fr_rest;                    // F/R level at rest (the KS0835F's normal polarity)
     uint16_t ringtrip_ms;           // SHK high this long while ringing: answered
     uint32_t dialtone_ms;           // dial tone with no digit: then reorder
-    uint32_t interdigit_ms;         // between digits, before the number is complete: then the plan decides
+    uint32_t interdigit_ms;         // a gap this long ends a number that isn't in the plan
     uint32_t tone_ms;               // ringback, busy or reorder this long: then lockout (0: forever)
     int ring_cycles;                // bursts before no answer (0: till stopped)
     const plan_entry_t *plan;
@@ -102,5 +102,6 @@ void line_ring_stop(line_t *l);
 void line_tone_override(line_t *l, int tone);   // -1 to give the tone back to the state machine
 const char *line_state_name(line_state_t s);
 int line_event_format(const line_event_t *e, char *buf, size_t n);
-// The dial plan: 1 and *route/*what set when digits[] is a complete number; 0 while it may still become one.
+// The dial plan: 1 when digits[] is one of its numbers (a full match ends the number at once); else 0, with
+// *route/*what set to what the number gets when a gap ends it.
 int line_plan_match(const plan_entry_t *plan, const char *digits, route_t *route, const char **what);
