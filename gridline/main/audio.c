@@ -1,0 +1,110 @@
+// audio.c -- I2S to and from the ES8388 at 8 kHz: the line's audio (the SLIC's VX, on the line-in jack) into the
+// DTMF receiver, and the tone the line asks for out to the headphone jack (the SLIC's VR).  Read and write go in
+// step, a 10 ms block at a time, so the tone follows the line's state within a block or two.
+#include <math.h>
+#include <stdio.h>
+#include "board.h"
+#include "driver/i2s_std.h"
+#include "dtmf.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "gridline.h"
+#include "sdkconfig.h"
+#include "tonegen.h"
+
+static const char *TAG = "audio";
+static i2s_chan_handle_t tx, rx;
+
+static void audio_task(void *arg)
+{
+    static int16_t in[GL_BLOCK * 2], out[GL_BLOCK * 2], mono[GL_BLOCK], tone[GL_BLOCK];
+    static dtmf_t dt;
+    static tonegen_t tg;
+    dtmf_init(&dt, GL_RATE, NULL);
+    tonegen_init(&tg, GL_RATE);
+    double sumsq = 0;
+    int peak = 0, nsamp = 0, keys_in_sec = 0;
+#if CONFIG_GRIDLINE_IN_RIGHT
+    const int ch = 1;
+#else
+    const int ch = 0;
+#endif
+
+    for (;;) {
+        size_t got = 0;
+        if (i2s_channel_read(rx, in, sizeof in, &got, portMAX_DELAY) != ESP_OK) continue;
+        int n = (int)(got / 4);
+        for (int k = 0; k < n; k++) mono[k] = in[2 * k + ch];
+
+        char keys[4];
+        int m = dtmf_feed(&dt, mono, n, keys, 4);
+        for (int j = 0; j < m; j++) xQueueSend(digit_q, &keys[j], 0);
+        keys_in_sec += m;
+
+        tonegen_set(&tg, (tone_id_t)tone_now);
+        tonegen_fill(&tg, tone, n);
+        for (int k = 0; k < n; k++) out[2 * k] = out[2 * k + 1] = tone[k];
+        size_t put = 0;
+        i2s_channel_write(tx, out, (size_t)n * 4, &put, portMAX_DELAY);
+
+        if (level_secs > 0) {                       // the bench's level meter, once a second
+            for (int k = 0; k < n; k++) {
+                int v = mono[k];
+                sumsq += (double)v * v;
+                if (v < 0) v = -v;
+                if (v > peak) peak = v;
+            }
+            nsamp += n;
+            if (nsamp >= GL_RATE) {
+                double rms = sqrt(sumsq / nsamp) / 32768.0;
+                printf("level: in rms %.1f dBFS (sine peak %.1f), peak %.1f dBFS; dtmf last block row %.1f col %.1f "
+                       "(%c); keys %d; out %s\n",
+                       20 * log10(rms > 1e-7 ? rms : 1e-7), 20 * log10(rms > 1e-7 ? rms * 1.41421356 : 1e-7),
+                       20 * log10(peak > 0 ? peak / 32768.0 : 1e-7), dt.last.row_dbfs, dt.last.col_dbfs,
+                       dt.last.key ? dt.last.key : '-', keys_in_sec, tone_name(tg.id));
+                sumsq = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
+                level_secs--;
+            }
+        } else {
+            sumsq = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
+        }
+    }
+}
+
+esp_err_t audio_start(void)
+{
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 4;
+    cc.dma_frame_num = GL_BLOCK;
+    cc.auto_clear = true;                           // an underrun sends silence, not the last block again
+    esp_err_t r = i2s_new_channel(&cc, &tx, &rx);
+    if (r != ESP_OK) return r;
+
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(GL_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = board.mclk,
+            .bclk = board.bck,
+            .ws = board.ws,
+            .dout = board.dout,
+            .din = board.din,
+            .invert_flags = {.mclk_inv = false, .bclk_inv = false, .ws_inv = false},
+        },
+    };
+    sc.clk_cfg.clk_src = I2S_CLK_SRC_APLL;          // 2.048 MHz MCLK exactly, not divided down from 160 MHz
+    sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    if ((r = i2s_channel_init_std_mode(tx, &sc)) != ESP_OK) return r;
+    if ((r = i2s_channel_init_std_mode(rx, &sc)) != ESP_OK) return r;
+    if ((r = i2s_channel_enable(tx)) != ESP_OK) return r;
+    if ((r = i2s_channel_enable(rx)) != ESP_OK) return r;
+    ESP_LOGI(TAG, "I2S at %d Hz: MCLK IO%d, BCK IO%d, WS IO%d, out IO%d, in IO%d", GL_RATE, board.mclk, board.bck,
+             board.ws, board.dout, board.din);
+    return ESP_OK;
+}
+
+void audio_run(void)
+{
+    xTaskCreatePinnedToCore(audio_task, "audio", 6144, NULL, 10, NULL, 1);
+}
