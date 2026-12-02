@@ -1,0 +1,80 @@
+menu "GRIDLINE"
+
+choice GRIDLINE_BOARD
+    prompt "ESP32-A1S module (codec and pin variant)"
+    default GRIDLINE_BOARD_ES8388_V5
+    help
+        The Audio Kit V2.2 comes with three A1S modules.  ES8388 "variant 5" (I2C on IO32/IO33, BCK on IO27) is the
+        common one, and the label code 2957 is one of these.  ES8388 "variant 7" has I2C on IO18/IO23 and BCK on IO5.
+        The AC101 module is the old one.  At boot the firmware looks for the codec where this choice says it is,
+        and stops if it isn't there.
+
+config GRIDLINE_BOARD_ES8388_V5
+    bool "ES8388, variant 5 (I2C IO33/IO32, BCK IO27)"
+config GRIDLINE_BOARD_ES8388_V7
+    bool "ES8388, variant 7 (I2C IO18/IO23, BCK IO5)"
+config GRIDLINE_BOARD_AC101
+    bool "AC101 (not supported yet)"
+endchoice
+
+config GRIDLINE_PIN_RM
+    int "RM (ring mode) GPIO, out"
+    default 22
+    help
+        Header pin to the KS0835F's RM (pin 4), through 330 ohms.  IO22 also drives LED D4.
+
+config GRIDLINE_PIN_FR
+    int "F/R (forward/reverse) GPIO, out"
+    default 19
+    help
+        Header pin to the KS0835F's F/R (pin 3), through 330 ohms.  IO19 is also KEY3 and LED D5.
+
+config GRIDLINE_PIN_SHK
+    int "SHK (switch hook) GPIO, in"
+    default 21 if GRIDLINE_BOARD_ES8388_V7
+    default 23
+    help
+        Header pin from the KS0835F's SHK (pin 5), through 1 k (and 2.2 k to ground if SHK swings to 5 V).
+        IO23 is also KEY4, which shorts it to ground: with the phone off-hook, pressing KEY4 reads as a break
+        (a dial pulse, a flash or a hang-up, by how long it's held), and the 1 k keeps that from loading SHK.
+        On variant 7 IO23 is the codec's I2C, so the default there is IO21 (the speaker amplifier's shutdown,
+        unused there).
+
+config GRIDLINE_PIN_PA
+    int "Speaker amplifier enable GPIO (held low), -1 for none"
+    default -1 if GRIDLINE_BOARD_ES8388_V7
+    default 21
+
+config GRIDLINE_FR_REST
+    int "F/R level at rest (0 or 1)"
+    range 0 1
+    default 0
+    help
+        The level that gives normal polarity: RING negative of TIP.  The KS0835F's pin table says low; its
+        polarity section says high.  Check on the bench (README) and set it here.
+
+config GRIDLINE_RINGTRIP_MS
+    int "Ring trip: SHK high this long while ringing (ms)"
+    range 20 400
+    default 60
+
+config GRIDLINE_RING_CYCLES
+    int "Ring bursts before giving up (no answer)"
+    range 1 100
+    default 10
+
+config GRIDLINE_DAC_VOLUME
+    int "Codec output volume, 0-33 (30 = 0 dB, 1.5 dB steps)"
+    range 0 33
+    default 30
+
+config GRIDLINE_ADC_PGA
+    int "Codec line-in gain, 0-8 (3 dB steps)"
+    range 0 8
+    default 0
+
+config GRIDLINE_IN_RIGHT
+    bool "VX is on the line-in jack's right channel (ring), not the left (tip)"
+    default n
+
+endmenu

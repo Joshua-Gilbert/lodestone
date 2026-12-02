@@ -1,0 +1,224 @@
+# GRIDLINE: a phone line for the GRiD, stage 1
+
+GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ESP32-A1S) with a KS0835F SLIC. The GRiD's
+Option 331 modem and the WE 2500 plug into it as if it were the phone company. Later stages make it the far end of
+the call: a modem at 300, 1200 and 2400 baud for the Claude link (in place of the HT802, Asterisk and the USB modem in
+`docs/serial-link.md`), Bluetooth calls, and Claude's voice.
+
+Stage 1 is the exchange alone:
+- dial tone when the phone goes off-hook;
+- DTMF and pulse digits, logged on the USB serial console;
+- the dial plan's answer: ringback, busy or reorder;
+- ringing (US cadence) that stops when the phone is picked up;
+- busy and ringback tones.
+
+## Stage 1 dial plan
+
+This is a placeholder until the spec's dial plan replaces it.
+
+| Number | Result | Why |
+|---|---|---|
+| 300 | ringback, no answer | the Claude link's modem (stage 2) |
+| 252 | ringback, no answer | Claude's voice (later) |
+| 201 | busy | the line itself |
+| anything else | reorder (fast busy), as soon as no number can match | |
+
+Other timings:
+- **No digits:** dial tone for 30 s, then reorder.
+- **Unfinished number:** 5 s after the last digit, the digits so far are routed (reorder).
+- **Busy, reorder or ringback:** after 60 s the line goes silent until the phone hangs up.
+
+## Safety
+
+- **High voltage on TIP and RING:** about 48 V DC on-hook, and up to 75 V (130 V p-p, 20 Hz) while ringing. That is
+  enough to hurt. Wire and unwire the line side with the 5 V supply off.
+- **Insulation:** keep TIP and RING on the RJ-11 or on insulated terminals, away from the header pins.
+- **Scope probes:** measure TIP and RING each against GND with 10× probes, and use the scope's math for the
+  difference. Never clip a probe's ground lead to TIP or RING.
+- **SLIC pins:** RM, F/R, SHK and PD are logic, but they sit next to TIP and RING on the module. A slipped probe
+  between pins 2 and 3 puts line voltage on an ESP32 pin.
+- **PD:** never drive it high. It is left unconnected here (see the wiring table).
+
+## Power
+
+The box runs from its own **5 V 2 A** supply, not from the Pi's USB:
+
+- **The KS0835F** takes its +VDC (pin 10) straight from the supply. It draws about 40 mA on-hook, 180 mA while
+  ringing and 270 mA off-hook at 5 V. Put **1000 µF 10 V and 100 nF** across pins 10 and 9 at the module, as the
+  datasheet's typical circuit does.
+- **The Audio Kit** takes the same supply into its **POWER** micro-USB, through a cut USB cable. The ESP32 and codec
+  take about 100–250 mA.
+- **The UART micro-USB** carries the console to the PC or Pi. The two USB connectors may share the board's 5 V
+  rail. Before plugging both in, check with a DVM (power off) between the two connectors' VBUS pins. If they read
+  as joined, use a data-only (VBUS-cut) cable on the UART side, so the PC or Pi doesn't feed the box, or the box the
+  PC or Pi.
+- **Grounds:** the SLIC's GND (pin 9) and the Audio Kit's GND are joined at one point: the header GND pin.
+
+## Wiring
+
+The Audio Kit's header has 3V3, GND, TX0, RX0, IO0, IO5, IO18, IO19, IO21, IO22 and IO23. The SD card stays unused,
+so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are free depends on the A1S module:
+
+- **ES8388 variant 5** (the common one; I2C on IO32/IO33): IO5, IO18, IO19, IO22 and IO23 are free. IO21 is the
+  speaker amplifier's enable, held low.
+- **ES8388 variant 7** (I2C on IO18/IO23, BCK on IO5): IO19, IO21 and IO22 are free.
+
+### KS0835F module (variant 5)
+
+| KS0835F pin | Goes to | Notes |
+|---|---|---|
+| 1 RING | RJ-11 (red), the 2500 / the GRiD's line jack | line side |
+| 2 TIP | RJ-11 (green) | line side |
+| 3 F/R | 330 Ω → **IO19** | IO19 is also KEY3 and LED D5; the 330 Ω protects it if KEY3 is pressed |
+| 4 RM | 330 Ω → **IO22** | LED D4 follows it |
+| 5 SHK | 1 k → **IO23**, and 2.2 k from IO23 to GND **if SHK measures about 5 V off-hook** | IO23 is also KEY4 (see below) |
+| 6 VR (audio in) | 100 nF → headphone jack tip (left) | the tones out |
+| 7 VX (audio out) | 100 nF → LINE IN jack tip (left) | the phone's audio and DTMF in |
+| 8 NC | nothing | |
+| 9 GND | supply 0 V, header GND, both jack sleeves | |
+| 10 +VDC | supply +5 V; 1000 µF + 100 nF to pin 9 | |
+| 11 PD | **nothing** | |
+
+Notes:
+- **Variant 7:** RM goes to IO22 and F/R to IO19 as above, and SHK goes to **IO21**. Choose the variant in
+  menuconfig (below), and the pin defaults follow.
+- **PD:** the module pulls PD up to its own supply. A GPIO wired straight to PD would see 5 V when released. If
+  power-down is wanted later, use a 2N7000: drain on PD, source on GND, gate on IO18 with 100 k to GND.
+- **The SHK divider:** 5 V × 2.2 / 3.2 = 3.4 V, which is within the ESP32's limit. If SHK only reaches about 3.3 V,
+  leave the 2.2 k out, or the ESP32 sees about 2.3 V and may miss it.
+- **KEY4:** it shorts IO23 to ground. With the phone off-hook, pressing KEY4 reads as a break: a dial pulse, a flash
+  or a hang-up, depending on how long it's held. The 1 k limits the current from SHK while the key is down.
+- **Optional pull-down:** 100 k from IO22 to GND holds RM low while the ESP32 resets.
+
+## Build and flash
+
+You need ESP-IDF v5.3 (it builds with v5.3.2):
+
+```
+cd gridline
+idf.py set-target esp32
+idf.py menuconfig        # GRIDLINE: the A1S module, pins, F/R rest level
+idf.py build
+idf.py -p /dev/ttyUSB0 flash monitor     # the UART micro-USB (CP2102)
+```
+
+Flashing:
+- **Download mode:** the Audio Kit usually auto-resets into it. If it doesn't, hold BOOT (IO0), press RST, and
+  release BOOT.
+- **IO0 is the codec's MCLK:** nothing on the header's IO0 pin may pull it low at reset.
+
+At boot, the firmware checks that the SLIC's pins don't clash with the board's. It then looks for the ES8388 where
+the chosen variant puts it, and stops with a message if it isn't there. In both cases RM stays low.
+
+## Tests on the host
+
+```
+python3 gridline/test/run_host_tests.py          # or: ... dtmf  (tones, dtmf, hook, ring, line)
+```
+
+The suites build the line core (`components/linecore`, the same sources the ESP32 builds) with the host compiler,
+under the address and undefined-behaviour sanitizers:
+
+- **tones:** each tone's frequencies and dBm0 levels; nothing elsewhere in the spectrum; 1004 Hz to 0.01 Hz;
+  cadences to 3 ms; burst edges without steps.
+- **dtmf:**
+  - all 16 keys;
+  - 40/40 ms dialing at every alignment with the 12.75 ms blocks; Hayes 95/95 and 50/50;
+  - levels from −1 to −38 dBFS, and none at −50;
+  - twist of ±6 dB accepted and ±12 dB rejected; ±1.5 % frequency error;
+  - noise;
+  - no digits from our own tones or from noise alone.
+- **hook:** debounce and contact bounce; pulse digits at 10 and 20 pps; flash; hang-up at 600 ms.
+- **ring:**
+  - RM and F/R through a 3-burst ring, with F/R resting at 0 and at 1;
+  - 80 F/R edges per 2 s burst;
+  - stopping.
+- **line:** the call state machine, driven by a 1 ms tick with audio through the real DTMF receiver. It covers:
+  - dial tone, then 300 → ringback, 201 → busy, and a vacant number → reorder;
+  - pulse dialing;
+  - timeouts and flash;
+  - ring trip within and between bursts (RM down in under 500 ms);
+  - 30 ms spikes not tripping the ring;
+  - no answer, refusal while off-hook, and stop;
+  - the GRiD's `ATDT300` and `ATDT201` sequence.
+
+## Console
+
+115200 8N1 on the UART micro-USB. Events are printed as they happen:
+
+```
+12.034 HOOK off
+12.034 STATE dialtone
+14.210 DIGIT 3 (DTMF)
+14.210 STATE digits
+14.400 DIGIT 0 (DTMF)
+14.590 DIGIT 0 (DTMF)
+14.590 NUMBER 300 -> ringback (modem (stage 2))
+14.590 STATE ringback
+```
+
+| Command | Does |
+|---|---|
+| `status` | state, SHK, RM, F/R, tone, digits |
+| `ring [n]` | ring n bursts (default 10); stops on answer |
+| `stop` | stop ringing |
+| `tone NAME` | send `dial`, `ringback`, `busy`, `reorder`, `mw` (1004 Hz, 0 dBm0) or `off` whatever the state; `tone auto` hands it back |
+| `dial DIGITS` | as if DIGITS were dialed (off-hook first) |
+| `level [n]` | line-in level and the DTMF receiver's last block, once a second for n s |
+| `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps) |
+| `gain N` | codec line-in gain 0–8 (3 dB steps) |
+| `regs` | codec registers |
+
+## Bench steps
+
+### 1. The SLIC alone (no ESP32 connected)
+
+1. Power the module from the 5 V supply with RM, F/R and SHK unconnected and nothing on the line.
+2. With a DVM, measure pin 1 (RING) to pin 9, and pin 2 (TIP) to pin 9. Expect about 48 V between them. This also
+   confirms pin 1 against the silkscreen.
+3. Connect the 2500 and lift the handset. Measure SHK (pin 5) to GND. That voltage decides the SHK divider
+   (wiring table).
+4. Note the polarity: normally RING is negative of TIP. Tie F/R to GND through 1 k and note which way round it is.
+   Then tie F/R to the module's +VDC through 1 k and check again. The level that gives RING negative is the F/R
+   rest level: set it in menuconfig (`GRIDLINE_FR_REST`, default 0). The module's datasheet contradicts itself on
+   this. Some older 2500 keypads only work the right way round; the GRiD's modem has a bridge and doesn't care.
+5. Power off. Wire the ESP32 as in the table.
+
+### 2. With the 2500
+
+1. Power up with the console open. The banner shows the board variant, the pins and `ES8388 found`.
+2. **Dial tone:** lift the handset. You should get `HOOK off` and hear dial tone. Hang up: `HOOK on` follows after
+   0.6 s.
+3. **Level:** off-hook, run `tone mw` and adjust `vol` until TIP–RING (CH1 − CH2) shows about 0.25 V rms. That is
+   about −10 dBm into the 2500, so dial tone at −13 dBm0 each tone is comfortable. Run `tone auto` afterwards.
+4. **DTMF:** dial `201` on the keypad. The console shows `DIGIT 2 (DTMF)`, `DIGIT 0`, `DIGIT 1`, then
+   `NUMBER 201 -> busy`, and you hear busy at 0.5 s on, 0.5 s off. Run `level 5` while holding a key: the row and
+   column levels show the twist, and the in-level should be well above −40 dBFS. Raise `gain` if it isn't.
+5. **Pulse:** tap the hookswitch 2 times, pause, 10 times, pause, 1 time, or press KEY4 in the same pattern. Each
+   tap must be a quick break of 30–120 ms. The digits come out as `DIGIT n (pulse)`.
+6. **Ringback:** dial `300`. Ringback plays at 2 s on, 4 s off. Dialing `5` gives reorder at once.
+7. **Ringing:** hang up and run `ring 3`.
+   - On the scope: 20 Hz bursts of about 130 V p-p, 2 s on, 4 s off. RM (IO22) is high only during bursts.
+   - Lift the handset mid-burst. The console prints `RING answered: stopped N ms after SHK` with N around 60. On the
+     scope, trigger on SHK (IO23) rising and check that RM falls well within 500 ms.
+   - If the ring trips without anyone lifting the handset, the trip filter needs to be longer: raise
+     `GRIDLINE_RINGTRIP_MS` (60 ms by default).
+8. **Timeouts:** leave the handset off: reorder after 30 s, then silence after 60 s more.
+
+The tones can be checked with the scope's FFT. The 2755AP doesn't go down to the voice band.
+
+### 3. With the GRiD
+
+1. Plug the GRiD's line jack into the SLIC (the 2500 can stay in the GRiD's second jack).
+2. Run a terminal program on COM1 at 2400 baud.
+3. Type `AT` and get `OK`. Then `ATX4`: X4 makes the modem wait for dial tone and listen for busy.
+4. **`ATDT300`:** on the console, `HOOK off`, the three DTMF digits, then `NUMBER 300 -> ringback`. The modem waits
+   out S7 (its carrier wait, 30–50 s), then reports `NO ANSWER` or `NO CARRIER` and hangs up (`HOOK on`).
+5. **`ATDT201`:** the modem reports `BUSY`. **`ATDP201`** does the same by pulse dialing. The digits show as
+   `(pulse)`.
+6. **No dial tone:** with the SLIC unpowered, `ATDT300` gives `NO DIALTONE`. That checks that X4 really waits for
+   dial tone.
+7. **The modem's DTMF:** if digits go missing, run `level 10` during `ATDT300` to see the level and the twist, and
+   try `ATS11=95` (slower dialing).
+
+Stage 2 (the ESP32 answering 300 as a modem) starts once this works on the bench.
