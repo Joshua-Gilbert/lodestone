@@ -99,3 +99,33 @@ esp_err_t board_i2c_init(i2c_master_bus_handle_t *bus)
     };
     return i2c_new_master_bus(&c, bus);
 }
+
+// The A1S label code isn't always printed, and the codec sits under the module's shield, so when the codec isn't
+// where the chosen variant puts it, look where the other variants put theirs.  Runs only before the SLIC can ring.
+void board_codec_scan(void)
+{
+    static const struct { int sda, scl; uint8_t addr; const char *what, *choice; } where[] = {
+        {33, 32, 0x10, "ES8388 on IO33/IO32", "ES8388, variant 5"},
+        {18, 23, 0x10, "ES8388 on IO18/IO23", "ES8388, variant 7"},
+        {33, 32, 0x1A, "AC101 on IO33/IO32", "AC101 (needs a driver)"},
+    };
+    int found = 0;
+    printf("looking for the codec on the other variants' pins:\n");
+    for (unsigned i = 0; i < sizeof where / sizeof where[0]; i++) {
+        i2c_master_bus_config_t c = {
+            .i2c_port = I2C_NUM_0,
+            .sda_io_num = where[i].sda,
+            .scl_io_num = where[i].scl,
+            .clk_source = I2C_CLK_SRC_DEFAULT,
+            .glitch_ignore_cnt = 7,
+            .flags.enable_internal_pullup = true,
+        };
+        i2c_master_bus_handle_t bus;
+        if (i2c_new_master_bus(&c, &bus) != ESP_OK) continue;
+        int ok = i2c_master_probe(bus, where[i].addr, 100) == ESP_OK;
+        i2c_del_master_bus(bus);
+        printf("  %-22s 0x%02X: %s\n", where[i].what, where[i].addr, ok ? "FOUND" : "no");
+        if (ok) { printf("  -> menuconfig > GRIDLINE > A1S module: %s\n", where[i].choice); found = 1; }
+    }
+    if (!found) printf("  nothing: check the board's power and that nothing on the header holds IO18 or IO23\n");
+}

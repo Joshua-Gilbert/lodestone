@@ -115,7 +115,10 @@ Flashing:
 - **IO0 is the codec's MCLK:** nothing on the header's IO0 pin may pull it low at reset.
 
 At boot, the firmware checks that the SLIC's pins don't clash with the board's. It then looks for the ES8388 where
-the chosen variant puts it, and stops with a message if it isn't there. In both cases RM stays low.
+the chosen variant puts it. If it isn't there, the firmware looks where the other variants put their codecs, prints
+which menuconfig choice fits, and stops. In every case RM stays low. The A1S label code isn't always printed (and the
+codec is under the module's shield), so this is the way to find the variant: flash the default and read the
+console.
 
 ## Tests on the host
 

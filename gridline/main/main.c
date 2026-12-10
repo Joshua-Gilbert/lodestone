@@ -112,7 +112,9 @@ void app_main(void)
     if (board_i2c_init(&bus) != ESP_OK) halt("I2C bus init failed");
     if (es8388_probe(bus, board.codec_addr) != ESP_OK) {
         printf("no ES8388 at 0x%02X on SDA IO%d / SCL IO%d\n", board.codec_addr, board.sda, board.scl);
-        halt("codec not found: check the A1S variant in menuconfig > GRIDLINE");
+        i2c_del_master_bus(bus);
+        board_codec_scan();
+        halt("codec not found where the chosen A1S variant puts it (menuconfig > GRIDLINE)");
     }
     printf("ES8388 found at 0x%02X\n", board.codec_addr);
     if (audio_start() != ESP_OK) halt("I2S init failed");

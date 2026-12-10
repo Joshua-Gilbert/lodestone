@@ -18,6 +18,7 @@ esp_err_t board_check_pins(void);       // the SLIC's pins clear of the codec's 
 void board_slic_init(int fr_rest);      // RM low and F/R at rest before they become outputs; SHK an input
 int board_shk(void);
 esp_err_t board_i2c_init(i2c_master_bus_handle_t *bus);
+void board_codec_scan(void);            // look for every A1S variant's codec and say which menuconfig choice fits
 
 static inline void board_slic_set(int rm, int fr)
 {
