@@ -145,6 +145,6 @@ void app_main(void)
     for (const plan_entry_t *e = cfg.plan; e->number; e++)
         printf(" %s %s (%s);", e->number,
                e->route == ROUTE_RINGBACK ? "ringback" : e->route == ROUTE_BUSY ? "busy" : "reorder", e->what);
-    printf(" anything else reorder\n'help' for commands\n");
+    printf(" any other number: reorder after a 4 s gap (outside calls: stage 4)\n'help' for commands\n");
     console_start();
 }
