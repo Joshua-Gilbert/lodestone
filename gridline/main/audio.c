@@ -6,6 +6,7 @@
 #include "board.h"
 #include "driver/i2s_std.h"
 #include "dtmf.h"
+#include "esp_clk_tree.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -95,12 +96,19 @@ esp_err_t audio_start(void)
     };
     sc.clk_cfg.clk_src = I2S_CLK_SRC_APLL;          // 2.048 MHz MCLK exactly, not divided down from 160 MHz
     sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
-    if ((r = i2s_channel_init_std_mode(tx, &sc)) != ESP_OK) return r;
-    if ((r = i2s_channel_init_std_mode(rx, &sc)) != ESP_OK) return r;
+    // The APLL can't make 6.144 MHz exactly; it settles 2 Hz low (0.3 ppm), and the driver warns about it when the
+    // second direction joins the same clock.  Quiet that, and report the clock it really runs at below.
+    esp_log_level_set("i2s_common", ESP_LOG_ERROR);
+    r = i2s_channel_init_std_mode(tx, &sc);
+    if (r == ESP_OK) r = i2s_channel_init_std_mode(rx, &sc);
+    esp_log_level_set("i2s_common", ESP_LOG_WARN);
+    if (r != ESP_OK) return r;
     if ((r = i2s_channel_enable(tx)) != ESP_OK) return r;
     if ((r = i2s_channel_enable(rx)) != ESP_OK) return r;
-    ESP_LOGI(TAG, "I2S at %d Hz: MCLK IO%d, BCK IO%d, WS IO%d, out IO%d, in IO%d", GL_RATE, board.mclk, board.bck,
-             board.ws, board.dout, board.din);
+    uint32_t apll = 0;
+    esp_clk_tree_src_get_freq_hz(SOC_MOD_CLK_APLL, ESP_CLK_TREE_SRC_FREQ_PRECISION_EXACT, &apll);
+    ESP_LOGI(TAG, "I2S at %d Hz (APLL %lu Hz): MCLK IO%d, BCK IO%d, WS IO%d, out IO%d, in IO%d", GL_RATE,
+             (unsigned long)apll, board.mclk, board.bck, board.ws, board.dout, board.din);
     return ESP_OK;
 }
 
