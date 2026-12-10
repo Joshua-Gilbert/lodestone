@@ -5,6 +5,8 @@
 // call, an on-hook break of pulse_min..pulse_max is a dial pulse; a make of interdigit_ms or more ends the digit
 // (10 pulses: 0).  A break longer than pulse_max but shorter than hangup_ms is a flash; hangup_ms ends the call.
 // A rotary dial at 10 pps breaks for about 60 ms and makes for 40; modems pulse-dial (ATDP) the same way.
+// Breaks that begin within seize_guard_ms of going off-hook are the hookswitch bouncing, not dialing: no one
+// can dial that soon, and a modem waits for dial tone first.
 #pragma once
 #include <stdint.h>
 
@@ -18,7 +20,7 @@ typedef enum {
 } hook_ev_t;
 
 typedef struct {
-    uint16_t debounce_ms, pulse_min_ms, pulse_max_ms, interdigit_ms, hangup_ms;
+    uint16_t debounce_ms, pulse_min_ms, pulse_max_ms, interdigit_ms, hangup_ms, seize_guard_ms;
 } hook_params_t;
 
 typedef struct {
@@ -27,7 +29,7 @@ typedef struct {
     uint32_t raw_since;         // when raw took its present level
     int call;                   // off-hook (between HOOK_OFF and HOOK_ON)
     int in_break;
-    uint32_t t_break, t_make;
+    uint32_t t_break, t_make, t_off;
     int pulses;
     int digit;                  // HOOK_DIGIT's
     uint32_t break_ms;          // HOOK_FLASH's

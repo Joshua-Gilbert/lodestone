@@ -89,6 +89,25 @@ void test_hook(void)
               s.flashes, s.ons);
     }
 
+    g_test = "hook seize bounce";                          // a lead chattering in as the call starts
+    {
+        hk_t s;
+        hk_init(&s);
+        hold(&s, 0, 100, 0);
+        hold(&s, 1, 40, 0);
+        hold(&s, 0, 30, 0);                                 // breaks 40 and 100 ms after going off-hook
+        hold(&s, 1, 30, 0);
+        hold(&s, 0, 40, 0);
+        hold(&s, 1, 1000, 0);
+        s.digits[s.nd] = 0;
+        CHECK(s.offs == 1 && s.nd == 0 && s.flashes == 0, "seize bounce: %d off, digits \"%s\", %d flashes", s.offs,
+              s.digits, s.flashes);
+        pulse_digit(&s, 3, 60, 40, 0);                      // real dialing after the guard still counts
+        hold(&s, 1, 700, 0);
+        s.digits[s.nd] = 0;
+        CHECK(!strcmp(s.digits, "3"), "after the guard: \"%s\"", s.digits);
+    }
+
     g_test = "hook pulse";
     dial_pulses("300", 60, 40, 700, 0, "10 pps 60/40");
     dial_pulses("201", 60, 40, 700, 3, "10 pps with 3 ms bounce");

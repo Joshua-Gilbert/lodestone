@@ -8,6 +8,7 @@ void hook_default_params(hook_params_t *p)
     p->pulse_max_ms = 150;      // 10 pps breaks ~60 ms, 20 pps ~33 ms
     p->interdigit_ms = 300;     // dials leave >= 500 ms between digits, makes within a digit ~40 ms
     p->hangup_ms = 600;
+    p->seize_guard_ms = 250;
 }
 
 void hook_init(hook_t *h, const hook_params_t *p, uint32_t now, int raw)
@@ -17,7 +18,7 @@ void hook_init(hook_t *h, const hook_params_t *p, uint32_t now, int raw)
     h->raw_since = now;
     h->call = h->deb;           // (powered up off-hook: a call already)
     h->in_break = 0;
-    h->t_break = h->t_make = now;
+    h->t_break = h->t_make = h->t_off = now;
     h->pulses = 0;
     h->digit = 0;
     h->break_ms = 0;
@@ -31,6 +32,7 @@ void hook_force(hook_t *h, uint32_t now, int offhook)
     h->call = h->deb;
     h->in_break = 0;
     h->pulses = 0;
+    h->t_off = now;
 }
 
 hook_ev_t hook_feed(hook_t *h, uint32_t now, int raw)
@@ -44,12 +46,14 @@ hook_ev_t hook_feed(hook_t *h, uint32_t now, int raw)
         if (h->deb) {                                       // make (off-hook)
             if (!h->call) {
                 h->call = 1; h->in_break = 0; h->pulses = 0;
+                h->t_off = edge;
                 return HOOK_OFF;
             }
             if (h->in_break) {
                 uint32_t b = edge - h->t_break;
                 h->in_break = 0;
                 if (b < h->p.pulse_min_ms) return HOOK_NONE;
+                if (h->t_break - h->t_off < h->p.seize_guard_ms && b <= h->p.pulse_max_ms) return HOOK_NONE;
                 if (b <= h->p.pulse_max_ms) { h->pulses++; h->t_make = edge; return HOOK_NONE; }
                 h->pulses = 0;
                 h->break_ms = b;
