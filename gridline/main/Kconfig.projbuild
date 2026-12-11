@@ -34,11 +34,18 @@ config GRIDLINE_PIN_SHK
     default 21 if GRIDLINE_BOARD_ES8388_V7
     default 23
     help
-        Header pin from the KS0835F's SHK (pin 5), through 1 k (and 2.2 k to ground if SHK swings to 5 V).
-        IO23 is also KEY4, which shorts it to ground: with the phone off-hook, pressing KEY4 reads as a break
-        (a dial pulse, a flash or a hang-up, by how long it's held), and the 1 k keeps that from loading SHK.
+        Header pin from the KS0835F's SHK (pin 5), through a 2N7000 buffer (README).  IO23 is also KEY4, which
+        shorts it to ground: with the buffer, pressing KEY4 reads as off-hook.
         On variant 7 IO23 is the codec's I2C, so the default there is IO21 (the speaker amplifier's shutdown,
         unused there).
+
+config GRIDLINE_SHK_INVERTED
+    bool "SHK comes through an inverting buffer (low = off-hook)"
+    default y
+    help
+        The KS0835F's SHK is a weak output (about 10 k behind it), so a resistor divider loads it down.  With a
+        2N7000 (or NPN) buffer, its drain on the SHK GPIO with 10 k to 3V3, IO23 is low off-hook.  This setting
+        reads it that way and pulls the pin up instead of down.
 
 config GRIDLINE_PIN_PA
     int "Speaker amplifier enable GPIO (held low), -1 for none"

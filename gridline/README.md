@@ -75,7 +75,7 @@ so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are fre
 | 2 TIP | RJ-11 (green) | line side |
 | 3 F/R | 330 Ω → **IO19** | IO19 is also KEY3 and LED D5; the 330 Ω protects it if KEY3 is pressed |
 | 4 RM | 330 Ω → **IO22** | LED D4 follows it |
-| 5 SHK | 1 k → **IO23**, and 2.2 k from IO23 to GND **if SHK measures about 5 V off-hook** | IO23 is also KEY4 (see below) |
+| 5 SHK | 2N7000 buffer → **IO23** (below) | IO23 is also KEY4 (see below) |
 | 6 VR (audio in) | 100 nF → headphone jack tip (left) | the tones out |
 | 7 VX (audio out) | 100 nF → LINE IN jack tip (left) | the phone's audio and DTMF in |
 | 8 NC | nothing | |
@@ -91,10 +91,22 @@ Notes:
   - about 3.3 V or less: an open-drain GPIO (IO18) is fine;
   - about 5 V: use a 2N7000 (drain on PD, source on GND, gate on IO18 with 100 k to GND).
   Stage 1 doesn't use PD.
-- **The SHK divider:** 5 V × 2.2 / 3.2 = 3.4 V, which is within the ESP32's limit. If SHK only reaches about 3.3 V,
-  leave the 2.2 k out, or the ESP32 sees about 2.3 V and may miss it.
-- **KEY4:** it shorts IO23 to ground. With the phone off-hook, pressing KEY4 reads as a break: a dial pulse, a flash
-  or a hang-up, depending on how long it's held. The 1 k limits the current from SHK while the key is down.
+- **The SHK buffer:** the KS0835F's SHK swings 0 to 4.9 V unloaded, but it is a weak output, about 10 k behind it.
+  A 1 k + 2.2 k divider pulled it down to 1.1 V off-hook (0.7 V at the ESP32), so it is buffered instead:
+
+  ```
+  SLIC pin 5 (SHK) ──100 Ω──┬── 2N7000 gate          2N7000 source ── GND
+                            └── 100 kΩ to GND        2N7000 drain ──┬── IO23
+                                                      10 kΩ to 3V3 ─┘
+  ```
+
+  Off-hook, SHK turns the 2N7000 on and IO23 reads low; on-hook, the 10 k pulls it to 3.3 V. The gate takes no
+  current, so SHK keeps its full swing, and the ESP32 never sees 5 V. The 100 k holds the gate off when the SLIC
+  is unpowered. `GRIDLINE_SHK_INVERTED` (menuconfig, on by default) reads IO23 this way round. A 2N3904 works too:
+  10 k into the base, emitter to GND, collector to IO23 with the 10 k pull-up.
+- **KEY4:** it shorts IO23 to ground, so with the buffer, pressing KEY4 reads as off-hook. That's a handy test
+  without the phone: hold it down for off-hook and dial tone; brief releases are dial pulses; let go for 0.6 s
+  to hang up.
 - **Optional pull-down:** 100 k from IO22 to GND holds RM low while the ESP32 resets.
 
 ## Build and flash
@@ -212,7 +224,7 @@ under the address and undefined-behaviour sanitizers:
    on the line? Watch the 5 V supply's current peaks while ringing, too.
    - On the scope: 20 Hz bursts of about 130 V p-p, 2 s on, 4 s off. RM (IO22) is high only during bursts.
    - Lift the handset mid-burst. The console prints `RING answered: stopped N ms after SHK` with N around 60. On the
-     scope, trigger on SHK (IO23) rising and check that RM falls well within 500 ms.
+     scope, trigger on SHK (SLIC pin 5) rising and check that RM falls well within 500 ms.
    - If the ring trips without anyone lifting the handset, the trip filter needs to be longer: raise
      `GRIDLINE_RINGTRIP_MS` (60 ms by default).
 8. **Timeouts:** leave the handset off: reorder after 30 s, then silence after 60 s more.

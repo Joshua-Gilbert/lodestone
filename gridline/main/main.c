@@ -103,8 +103,14 @@ static void halt(const char *why)
 void app_main(void)
 {
     printf("\nGRIDLINE stage 1 on the %s\n", board.name);
-    printf("SLIC: RM IO%d, F/R IO%d (rest %d), SHK IO%d; amplifier enable IO%d held low\n", board.rm, board.fr,
-           CONFIG_GRIDLINE_FR_REST, board.shk, board.pa);
+    printf("SLIC: RM IO%d, F/R IO%d (rest %d), SHK IO%d%s; amplifier enable IO%d held low\n", board.rm, board.fr,
+           CONFIG_GRIDLINE_FR_REST, board.shk,
+#if CONFIG_GRIDLINE_SHK_INVERTED
+           " (through an inverting buffer)",
+#else
+           "",
+#endif
+           board.pa);
     if (board_check_pins() != ESP_OK) halt("the SLIC's pins clash with the board's (menuconfig > GRIDLINE)");
     board_slic_init(CONFIG_GRIDLINE_FR_REST);
 

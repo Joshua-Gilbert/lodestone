@@ -65,11 +65,16 @@ void board_slic_init(int fr_rest)
     gpio_set_level(board.rm, 0);
     gpio_set_level(board.fr, fr_rest);
 
-    gpio_config_t in = {                            // pulled down: SHK unwired reads on-hook
+    gpio_config_t in = {                            // pulled toward on-hook, so SHK unwired reads on-hook
         .pin_bit_mask = 1ULL << board.shk,
         .mode = GPIO_MODE_INPUT,
+#if CONFIG_GRIDLINE_SHK_INVERTED
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+        .pull_down_en = GPIO_PULLDOWN_DISABLE,
+#else
         .pull_up_en = GPIO_PULLUP_DISABLE,
         .pull_down_en = GPIO_PULLDOWN_ENABLE,
+#endif
         .intr_type = GPIO_INTR_DISABLE,
     };
     gpio_config(&in);
@@ -85,7 +90,14 @@ void board_slic_init(int fr_rest)
     }
 }
 
-int board_shk(void) { return gpio_get_level(board.shk); }
+int board_shk(void)                             // 1 = off-hook
+{
+#if CONFIG_GRIDLINE_SHK_INVERTED
+    return !gpio_get_level(board.shk);
+#else
+    return gpio_get_level(board.shk);
+#endif
+}
 
 esp_err_t board_i2c_init(i2c_master_bus_handle_t *bus)
 {
