@@ -33,9 +33,10 @@ typedef struct {
 
 extern QueueHandle_t digit_q, cmd_q, log_q;
 extern volatile int tone_now;           // tone_id_t, set by the tick, played by the audio task
-extern volatile int level_secs;
-extern volatile int tone_trim;
-extern volatile int in_right;           // the line comes in on the right channel (console 'in r')          // dB added to the call-progress tones (console 'trim')         // console 'level n': the audio task reports for n seconds
+extern volatile int level_secs;         // console 'level n': the audio task reports for n seconds
+extern volatile int tone_trim;          // dB added to the call-progress tones (console 'trim')
+extern volatile int in_right;           // the line comes in on the right channel (console 'in r')
+extern volatile int slic_on;            // the SLIC powered (console 'slic on|off', through PD)
 extern volatile uint32_t log_dropped;
 
 esp_err_t audio_start(void);

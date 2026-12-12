@@ -1,6 +1,6 @@
 // es8388.h -- the ES8388 codec on the A1S module, set up for the phone line: I2S slave, 16-bit, MCLK = 256 fs,
-// ADC from the line-in jack (LIN2/RIN2), DAC to the headphone outputs (LOUT1/ROUT1, and LOUT2/ROUT2 behind the
-// amplifier, which stays shut down).
+// ADC from the line-in jack (LIN2/RIN2), DAC to the headphone outputs (LOUT1/ROUT1); the speaker outputs
+// (LOUT2/ROUT2, behind the amplifier) are powered down.
 #pragma once
 #include "driver/i2c_master.h"
 #include "esp_err.h"

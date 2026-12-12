@@ -49,7 +49,33 @@ config GRIDLINE_SHK_INVERTED
 
 config GRIDLINE_PIN_PA
     int "Speaker amplifier enable GPIO (held low), -1 for none"
+    default -1
+    help
+        The carrier board uses IO21 for the display's SCL, so the amplifier enable is not driven; the codec's
+        speaker outputs are switched off instead.  Set 21 only on a bench setup without the display.
+
+config GRIDLINE_PIN_PD
+    int "SLIC power-down GPIO (through a 2N7000: high = SLIC off), -1 for none"
     default -1 if GRIDLINE_BOARD_ES8388_V7
+    default 18
+    help
+        Variant 7 uses IO18 for the codec's SDA, so the carrier's PD pin can't be used there.
+
+config GRIDLINE_LCD
+    bool "I2C 16x2 display (PCF8574 backpack) on the carrier"
+    default n if GRIDLINE_BOARD_ES8388_V7
+    default y
+    help
+        The carrier puts the display on IO5/IO21.  Variant 7 uses IO5 for I2S BCK, so the display needs variant 5.
+
+config GRIDLINE_PIN_SDA
+    int "Display SDA GPIO"
+    depends on GRIDLINE_LCD
+    default 5
+
+config GRIDLINE_PIN_SCL
+    int "Display SCL GPIO"
+    depends on GRIDLINE_LCD
     default 21
 
 config GRIDLINE_FR_REST

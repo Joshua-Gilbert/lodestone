@@ -63,8 +63,9 @@ The box runs from its own **5 V 2 A** supply, not from the Pi's USB:
 The Audio Kit's header has 3V3, GND, TX0, RX0, IO0, IO5, IO18, IO19, IO21, IO22 and IO23. The SD card stays unused,
 so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are free depends on the A1S module:
 
-- **ES8388 variant 5** (the common one; I2C on IO32/IO33): IO5, IO18, IO19, IO22 and IO23 are free. IO21 is the
-  speaker amplifier's enable, held low.
+- **ES8388 variant 5** (the common one; I2C on IO32/IO33): IO5, IO18, IO19, IO21, IO22 and IO23 are free. IO21
+  is also the speaker amplifier's enable; the firmware no longer drives it (the carrier uses it for the display's
+  SCL) and switches the codec's speaker outputs off instead.
 - **ES8388 variant 7** (I2C on IO18/IO23, BCK on IO5): IO19, IO21 and IO22 are free.
 
 ### KS0835F module (variant 5)
@@ -114,6 +115,24 @@ Notes:
   and the shield of each. On the EARPHONES plug, insulate the right-channel wire (it's a live output, don't ground
   it); on the LINEIN plug, the unused right-channel wire can go to ground.
 - **Optional pull-down:** 100 k from IO22 to GND holds RM low while the ESP32 resets.
+
+### The carrier board (variant 5)
+
+The carrier replaces the perfboard: a 5 V barrel jack through a PTC and a Schottky, a TVS on the 5 V rail, an
+MCP1826S 3.3 V regulator that feeds the kit through the header's 3V3 pins, PTCs and a 100 V TVS on TIP/RING, two
+RJ-11s in parallel, and the SHK buffer above. It adds three things the firmware drives:
+
+| Header pin | Use |
+|---|---|
+| IO18 | **PD**, through a 2N7000 (high = SLIC powered down); console `slic on|off` |
+| IO5 | the display's **SDA**, through a 2N7000 level shifter to 5 V |
+| IO21 | the display's **SCL**, likewise |
+| IO22 | RM, and the RING LED |
+| IO23 | SHK (buffered), and the OFF-HOOK LED |
+
+The display is a 16×2 HD44780 with a PCF8574 I2C backpack at 5 V; the firmware finds it at 0x27 or 0x3F and
+carries on without it if neither answers. It shows the line's state on the top row and the number on the bottom.
+Variant 7 uses IO5 and IO18 itself, so there the display and PD default off (menuconfig > GRIDLINE).
 
 ## Build and flash
 
@@ -198,6 +217,8 @@ under the address and undefined-behaviour sanitizers:
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
 | `input 1|2` | codec input: LIN1/RIN1 or LIN2/RIN2 (the LINEIN jack, by default) |
 | `in l|r` | listen to the left or right input channel (`level` shows both) |
+| `slic on\|off` | power the SLIC up or down through PD (carrier only) |
+| `lcd` | where the display was found |
 | `regs` | codec registers |
 
 ## Bench steps

@@ -23,6 +23,14 @@ const board_t board = {
     .fr = CONFIG_GRIDLINE_PIN_FR,
     .shk = CONFIG_GRIDLINE_PIN_SHK,
     .pa = CONFIG_GRIDLINE_PIN_PA,
+    .pd = CONFIG_GRIDLINE_PIN_PD,
+#if CONFIG_GRIDLINE_LCD
+    .lcd_sda = CONFIG_GRIDLINE_PIN_SDA,
+    .lcd_scl = CONFIG_GRIDLINE_PIN_SCL,
+#else
+    .lcd_sda = -1,
+    .lcd_scl = -1,
+#endif
 };
 
 esp_err_t board_check_pins(void)
@@ -32,20 +40,25 @@ esp_err_t board_check_pins(void)
                          2, 12, 15,             // strapping (and the SD card's)
                          6, 7, 8, 9, 10, 11,    // flash
                          16, 17};               // PSRAM
-    const int mine[] = {board.rm, board.fr, board.shk};
-    const char *names[] = {"RM", "F/R", "SHK"};
+    const int mine[] = {board.rm, board.fr, board.shk, board.pd, board.lcd_sda, board.lcd_scl, board.pa};
+    const char *names[] = {"RM", "F/R", "SHK", "PD", "SDA", "SCL", "amplifier enable"};
+    const int output[] = {1, 1, 0, 1, 1, 1, 1};
+    const int n = sizeof mine / sizeof mine[0];
     esp_err_t r = ESP_OK;
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < n; i++) {
+        if (mine[i] < 0) continue;
         if (!GPIO_IS_VALID_GPIO(mine[i])) { printf("pin check: %s IO%d is not a GPIO\n", names[i], mine[i]); r = ESP_FAIL; }
-        if (i < 2 && !GPIO_IS_VALID_OUTPUT_GPIO(mine[i])) {
+        if (output[i] && !GPIO_IS_VALID_OUTPUT_GPIO(mine[i])) {
             printf("pin check: %s IO%d can't be an output\n", names[i], mine[i]);
             r = ESP_FAIL;
         }
         for (unsigned j = 0; j < sizeof taken / sizeof taken[0]; j++)
             if (mine[i] == taken[j]) { printf("pin check: %s IO%d is in use on this board\n", names[i], mine[i]); r = ESP_FAIL; }
         for (int j = 0; j < i; j++)
-            if (mine[i] == mine[j]) { printf("pin check: %s and %s share IO%d\n", names[j], names[i], mine[i]); r = ESP_FAIL; }
-        if (mine[i] == board.pa) { printf("pin check: %s IO%d is the amplifier enable\n", names[i], mine[i]); r = ESP_FAIL; }
+            if (mine[j] >= 0 && mine[i] == mine[j]) {
+                printf("pin check: %s and %s share IO%d\n", names[j], names[i], mine[i]);
+                r = ESP_FAIL;
+            }
     }
     return r;
 }
@@ -79,6 +92,13 @@ void board_slic_init(int fr_rest)
     };
     gpio_config(&in);
 
+    if (board.pd >= 0) {                            // PD's 2N7000 off: the SLIC runs
+        gpio_set_level(board.pd, 0);
+        gpio_config_t pd = {.pin_bit_mask = 1ULL << board.pd, .mode = GPIO_MODE_OUTPUT};
+        gpio_config(&pd);
+        gpio_set_level(board.pd, 0);
+    }
+
     if (board.pa >= 0) {                            // the speaker amplifier off: nothing goes to the speakers
         gpio_set_level(board.pa, 0);
         gpio_config_t pa = {
@@ -88,6 +108,11 @@ void board_slic_init(int fr_rest)
         gpio_config(&pa);
         gpio_set_level(board.pa, 0);
     }
+}
+
+void board_slic_power(int on)
+{
+    if (board.pd >= 0) gpio_set_level(board.pd, on ? 0 : 1);
 }
 
 int board_shk(void)                             // 1 = off-hook

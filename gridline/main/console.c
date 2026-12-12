@@ -6,10 +6,12 @@
 #include <string.h>
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
+#include "board.h"
 #include "es8388.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gridline.h"
+#include "lcd.h"
 #include "tonegen.h"
 
 static const char *HELP =
@@ -25,6 +27,8 @@ static const char *HELP =
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
     "  input 1|2         codec input: 1 = LIN1/RIN1, 2 = LIN2/RIN2 (default)\n"
     "  in l|r            listen to the left or right input channel\n"
+    "  slic on|off       power the SLIC up or down (PD)\n"
+    "  lcd               where the display was found\n"
     "  regs              dump the codec's registers\n"
     "  help\n";
 
@@ -85,6 +89,17 @@ static void run(char *line)
         if (arg && (arg[0] == 'l' || arg[0] == 'L')) in_right = 0;
         else if (arg && (arg[0] == 'r' || arg[0] == 'R')) in_right = 1;
         printf("listening to the %s channel\n", in_right ? "right" : "left");
+    } else if (!strcmp(cmd, "slic")) {
+        if (board.pd < 0) printf("no PD pin on this build (menuconfig > GRIDLINE)\n");
+        else {
+            if (arg && !strcmp(arg, "on")) slic_on = 1;
+            else if (arg && !strcmp(arg, "off")) slic_on = 0;
+            board_slic_power(slic_on);
+            printf("SLIC %s\n", slic_on ? "on" : "off (PD high: no loop, no ringing)");
+        }
+    } else if (!strcmp(cmd, "lcd")) {
+        if (lcd_address()) printf("display at 0x%02X\n", lcd_address());
+        else printf("no display found at 0x27 or 0x3F\n");
     } else if (!strcmp(cmd, "regs")) {
         es8388_dump();
     } else {

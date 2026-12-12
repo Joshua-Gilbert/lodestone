@@ -74,7 +74,7 @@ esp_err_t es8388_init(i2c_master_bus_handle_t bus, uint8_t addr)
     r |= wr(CHIPPOWER, 0xF0);
     r |= wr(CHIPPOWER, 0x00);
     r |= wr(ADCPOWER, 0x00);
-    r |= wr(DACPOWER, 0x3C);            // LOUT1/ROUT1 (headphone jack) and LOUT2/ROUT2
+    r |= wr(DACPOWER, 0x30);            // LOUT1/ROUT1 (headphone jack) only; LOUT2/ROUT2 (speaker amp) off
     r |= wr(DACCONTROL3, 0x00);
     return r;
 }

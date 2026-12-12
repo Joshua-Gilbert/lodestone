@@ -9,6 +9,7 @@
 #include "freertos/queue.h"
 #include "freertos/task.h"
 #include "gridline.h"
+#include "lcd.h"
 #include "line.h"
 #include "sdkconfig.h"
 
@@ -22,6 +23,7 @@ volatile int in_right = 1;
 volatile int in_right = 0;
 #endif
 volatile uint32_t log_dropped;
+volatile int slic_on = 1;
 
 static line_t line;
 static int out_rm = -1, out_fr = -1;
@@ -76,6 +78,18 @@ static void tick(void *arg)
         out_fr = line.fr;
     }
     tone_now = line.tone;
+
+    static uint32_t t_lcd;
+    if (line.now - t_lcd >= 50) {                   // the display's copy, 20 times a second
+        t_lcd = line.now;
+        lcd_status_t s;
+        memset(&s, 0, sizeof s);                    // the display task compares whole structs
+        s.state = line.state;
+        s.ring_burst = line.ring.burst + 1;
+        s.slic_on = slic_on;
+        memcpy(s.digits, line.digits, sizeof s.digits);
+        lcd_publish(&s);
+    }
 }
 
 static void log_task(void *arg)
@@ -109,14 +123,16 @@ static void halt(const char *why)
 void app_main(void)
 {
     printf("\nGRIDLINE stage 1 on the %s\n", board.name);
-    printf("SLIC: RM IO%d, F/R IO%d (rest %d), SHK IO%d%s; amplifier enable IO%d held low\n", board.rm, board.fr,
-           CONFIG_GRIDLINE_FR_REST, board.shk,
+    printf("SLIC: RM IO%d, F/R IO%d (rest %d), SHK IO%d%s", board.rm, board.fr, CONFIG_GRIDLINE_FR_REST, board.shk,
 #if CONFIG_GRIDLINE_SHK_INVERTED
-           " (through an inverting buffer)",
+           " (through an inverting buffer)"
 #else
-           "",
+           ""
 #endif
-           board.pa);
+    );
+    if (board.pd >= 0) printf(", PD IO%d", board.pd);
+    if (board.pa >= 0) printf("; amplifier enable IO%d held low", board.pa);
+    printf("\n");
     if (board_check_pins() != ESP_OK) halt("the SLIC's pins clash with the board's (menuconfig > GRIDLINE)");
     board_slic_init(CONFIG_GRIDLINE_FR_REST);
 
@@ -130,6 +146,11 @@ void app_main(void)
     }
     printf("ES8388 found at 0x%02X\n", board.codec_addr);
     if (audio_start() != ESP_OK) halt("I2S init failed");
+#if CONFIG_GRIDLINE_LCD
+    esp_err_t le = lcd_start();
+    if (le == ESP_OK) printf("display found at 0x%02X (SDA IO%d, SCL IO%d)\n", lcd_address(), board.lcd_sda, board.lcd_scl);
+    else printf("no display on SDA IO%d / SCL IO%d (carrying on without it)\n", board.lcd_sda, board.lcd_scl);
+#endif
     if (es8388_init(bus, board.codec_addr) != ESP_OK) halt("codec setup failed");
     es8388_set_out_volume(CONFIG_GRIDLINE_DAC_VOLUME);
     es8388_set_in_gain(CONFIG_GRIDLINE_ADC_PGA);
