@@ -16,6 +16,11 @@ QueueHandle_t digit_q, cmd_q, log_q;
 volatile int tone_now = TONE_OFF;
 volatile int level_secs;
 volatile int tone_trim = CONFIG_GRIDLINE_TONE_TRIM_DB;
+#if CONFIG_GRIDLINE_IN_RIGHT
+volatile int in_right = 1;
+#else
+volatile int in_right = 0;
+#endif
 volatile uint32_t log_dropped;
 
 static line_t line;

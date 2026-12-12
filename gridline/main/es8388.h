@@ -9,4 +9,5 @@ esp_err_t es8388_probe(i2c_master_bus_handle_t bus, uint8_t addr);
 esp_err_t es8388_init(i2c_master_bus_handle_t bus, uint8_t addr);   // with MCLK and LRCK already running
 esp_err_t es8388_set_out_volume(int vol);     // 0..33: 30 = 0 dB, 1.5 dB steps
 esp_err_t es8388_set_in_gain(int pga);        // 0..8: 0..24 dB
+esp_err_t es8388_set_input(int line);         // 1: LIN1/RIN1, 2: LIN2/RIN2 (the default)
 void es8388_dump(void);

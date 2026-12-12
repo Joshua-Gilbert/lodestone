@@ -196,6 +196,8 @@ under the address and undefined-behaviour sanitizers:
 | `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps; 33 by default) |
 | `trim N` | raise dial, ringback, busy and reorder by N dB, 0–9 (9 by default); the milliwatt isn't raised |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
+| `input 1|2` | codec input: LIN1/RIN1 or LIN2/RIN2 (the LINEIN jack, by default) |
+| `in l|r` | listen to the left or right input channel (`level` shows both) |
 | `regs` | codec registers |
 
 ## Bench steps

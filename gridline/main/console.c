@@ -23,6 +23,8 @@ static const char *HELP =
     "  vol N             codec output volume 0-33 (30 = 0 dB, 1.5 dB steps)\n"
     "  trim N            raise dial/ringback/busy/reorder by N dB, 0-9 (the milliwatt stays at 0 dBm0)\n"
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
+    "  input 1|2         codec input: 1 = LIN1/RIN1, 2 = LIN2/RIN2 (default)\n"
+    "  in l|r            listen to the left or right input channel\n"
     "  regs              dump the codec's registers\n"
     "  help\n";
 
@@ -75,6 +77,14 @@ static void run(char *line)
     } else if (!strcmp(cmd, "gain")) {
         if (!arg) printf("gain 0-8\n");
         else printf("gain %d: %s\n", atoi(arg), es8388_set_in_gain(atoi(arg)) == ESP_OK ? "ok" : "codec didn't answer");
+    } else if (!strcmp(cmd, "input")) {
+        int line = arg ? atoi(arg) : 0;
+        if (line != 1 && line != 2) printf("input 1 or 2\n");
+        else printf("input LIN%d/RIN%d: %s\n", line, line, es8388_set_input(line) == ESP_OK ? "ok" : "codec didn't answer");
+    } else if (!strcmp(cmd, "in")) {
+        if (arg && (arg[0] == 'l' || arg[0] == 'L')) in_right = 0;
+        else if (arg && (arg[0] == 'r' || arg[0] == 'R')) in_right = 1;
+        printf("listening to the %s channel\n", in_right ? "right" : "left");
     } else if (!strcmp(cmd, "regs")) {
         es8388_dump();
     } else {

@@ -97,6 +97,11 @@ esp_err_t es8388_set_in_gain(int pga)
     return wr(ADCCONTROL1, (uint8_t)(pga << 4 | pga));
 }
 
+esp_err_t es8388_set_input(int line)
+{
+    return wr(ADCCONTROL2, line == 1 ? 0x00 : 0x50);
+}
+
 void es8388_dump(void)
 {
     for (int reg = 0; reg <= 0x34; reg++) {

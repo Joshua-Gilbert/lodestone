@@ -26,18 +26,14 @@ static void audio_task(void *arg)
     tonegen_init(&tg, GL_RATE);
     int trim = tone_trim;
     tonegen_set_trim(&tg, trim);
-    double sumsq = 0;
+    double sumsq = 0, sumsq_l = 0, sumsq_r = 0;
     int peak = 0, nsamp = 0, keys_in_sec = 0;
-#if CONFIG_GRIDLINE_IN_RIGHT
-    const int ch = 1;
-#else
-    const int ch = 0;
-#endif
 
     for (;;) {
         size_t got = 0;
         if (i2s_channel_read(rx, in, sizeof in, &got, portMAX_DELAY) != ESP_OK) continue;
         int n = (int)(got / 4);
+        const int ch = in_right ? 1 : 0;
         for (int k = 0; k < n; k++) mono[k] = in[2 * k + ch];
 
         char keys[4];
@@ -54,6 +50,8 @@ static void audio_task(void *arg)
 
         if (level_secs > 0) {                       // the bench's level meter, once a second
             for (int k = 0; k < n; k++) {
+                sumsq_l += (double)in[2 * k] * in[2 * k];
+                sumsq_r += (double)in[2 * k + 1] * in[2 * k + 1];
                 int v = mono[k];
                 sumsq += (double)v * v;
                 if (v < 0) v = -v;
@@ -61,17 +59,18 @@ static void audio_task(void *arg)
             }
             nsamp += n;
             if (nsamp >= GL_RATE) {
+#define DBFS(x) (20 * log10((x) > 1e-7 ? (x) : 1e-7))
                 double rms = sqrt(sumsq / nsamp) / 32768.0;
-                printf("level: in rms %.1f dBFS (sine peak %.1f), peak %.1f dBFS; dtmf last block row %.1f col %.1f "
-                       "(%c); keys %d; out %s\n",
-                       20 * log10(rms > 1e-7 ? rms : 1e-7), 20 * log10(rms > 1e-7 ? rms * 1.41421356 : 1e-7),
-                       20 * log10(peak > 0 ? peak / 32768.0 : 1e-7), dt.last.row_dbfs, dt.last.col_dbfs,
-                       dt.last.key ? dt.last.key : '-', keys_in_sec, tone_name(tg.id));
-                sumsq = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
+                double rl = sqrt(sumsq_l / nsamp) / 32768.0, rr = sqrt(sumsq_r / nsamp) / 32768.0;
+                printf("level: in rms %.1f dBFS (L %.1f, R %.1f; listening to %c), peak %.1f dBFS; dtmf last block "
+                       "row %.1f col %.1f (%c); keys %d; out %s\n",
+                       DBFS(rms), DBFS(rl), DBFS(rr), in_right ? 'R' : 'L', DBFS(peak / 32768.0), dt.last.row_dbfs,
+                       dt.last.col_dbfs, dt.last.key ? dt.last.key : '-', keys_in_sec, tone_name(tg.id));
+                sumsq = sumsq_l = sumsq_r = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
                 level_secs--;
             }
         } else {
-            sumsq = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
+            sumsq = sumsq_l = sumsq_r = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
         }
     }
 }
