@@ -24,6 +24,7 @@ volatile int in_right = 0;
 #endif
 volatile uint32_t log_dropped;
 volatile int slic_on = 1;
+volatile int line_power_forced;
 volatile int line_power = 1;           // cleared by the display probe when the 5 V rail goes down
 
 static line_t line;
@@ -46,7 +47,7 @@ static void on_event(void *ctx, const line_event_t *e)
 static void handle(const cmd_t *c)
 {
     switch (c->type) {
-    case CMD_RING: if (line_power) line_ring(&line, c->arg); break;
+    case CMD_RING: if (line_power && slic_on) line_ring(&line, c->arg); break;
     case CMD_STOP: line_ring_stop(&line); break;
     case CMD_TONE: if (line_power || c->arg == TONE_OFF || c->arg < 0) line_tone_override(&line, c->arg); break;
     case CMD_DIGIT: line_dtmf(&line, (char)c->arg); break;
@@ -72,10 +73,11 @@ static void tick(void *arg)
     cmd_t c;
     while (xQueueReceive(digit_q, &key, 0) == pdTRUE) line_dtmf(&line, key);
     while (xQueueReceive(cmd_q, &c, 0) == pdTRUE) handle(&c);
-    line_tick(&line, now_ms(), board_shk());
-    if (!line_power && line.state == LS_RINGING) line_ring_stop(&line);
-    int rm = line_power ? line.rm : 0;              // never drive an unpowered SLIC's inputs
-    int fr = line_power ? line.fr : 0;
+    int live = line_power && slic_on;               // SLIC powered, and not powered down through PD
+    line_tick(&line, now_ms(), live ? board_shk() : 0);   // powered-down SHK isn't valid: read it as on-hook
+    if (!live && line.state == LS_RINGING) line_ring_stop(&line);
+    int rm = live ? line.rm : 0;                    // never drive an unpowered SLIC's inputs
+    int fr = live ? line.fr : 0;
     if (rm != out_rm || fr != out_fr) {
         board_slic_set(rm, fr);
         out_rm = rm;
@@ -120,7 +122,9 @@ static void log_task(void *arg)
 
 static void halt(const char *why)
 {
-    printf("\nGRIDLINE stopped: %s\nRM is low; nothing will ring.\n", why);
+    board_slic_safe();
+    printf("\nGRIDLINE stopped: %s\nRM is low%s; nothing will ring.\n", why,
+           board.pd >= 0 ? " and the SLIC is powered down" : "");
     for (;;) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 

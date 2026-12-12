@@ -92,7 +92,8 @@ void board_slic_init(int fr_rest)
     };
     gpio_config(&in);
 
-    if (board.pd >= 0) {                            // PD's 2N7000 off: the SLIC runs
+    if (board.pd >= 0) {                            // RM and F/R are driven low above, so now let the SLIC run:
+                                                    // the carrier's R7 holds PD low (SLIC off) until IO18 goes low
         gpio_set_level(board.pd, 0);
         gpio_config_t pd = {.pin_bit_mask = 1ULL << board.pd, .mode = GPIO_MODE_OUTPUT};
         gpio_config(&pd);
@@ -107,6 +108,20 @@ void board_slic_init(int fr_rest)
         };
         gpio_config(&pa);
         gpio_set_level(board.pa, 0);
+    }
+}
+
+void board_slic_safe(void)                      // RM low and, where PD is wired, the SLIC powered down
+{
+    gpio_set_level(board.rm, 0);
+    gpio_config_t rm = {.pin_bit_mask = 1ULL << board.rm, .mode = GPIO_MODE_OUTPUT};
+    gpio_config(&rm);
+    gpio_set_level(board.rm, 0);
+    if (board.pd >= 0) {
+        gpio_set_level(board.pd, 1);
+        gpio_config_t pd = {.pin_bit_mask = 1ULL << board.pd, .mode = GPIO_MODE_OUTPUT};
+        gpio_config(&pd);
+        gpio_set_level(board.pd, 1);
     }
 }
 

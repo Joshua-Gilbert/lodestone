@@ -29,6 +29,7 @@ static const char *HELP =
     "  in l|r            listen to the left or right input channel\n"
     "  slic on|off       power the SLIC up or down (PD)\n"
     "  lcd               where the display was found\n"
+    "  linepower [force|auto]  show, override or restore the display-based line-power check\n"
     "  regs              dump the codec's registers\n"
     "  help\n";
 
@@ -57,6 +58,7 @@ static void run(char *line)
         send(CMD_STATUS, 0);
     } else if (!strcmp(cmd, "ring")) {
         if (!line_power) printf("line power off (the display isn't answering): not ringing\n");
+        else if (!slic_on) printf("SLIC is powered down ('slic on' first): not ringing\n");
         else send(CMD_RING, arg ? atoi(arg) : 0);
     } else if (!strcmp(cmd, "stop")) {
         send(CMD_STOP, 0);
@@ -99,6 +101,15 @@ static void run(char *line)
             board_slic_power(slic_on);
             printf("SLIC %s\n", slic_on ? "on" : "off (PD high: no loop, no ringing)");
         }
+    } else if (!strcmp(cmd, "linepower")) {
+        if (arg && !strcmp(arg, "force")) {
+            line_power_forced = 1;
+            line_power = 1;
+            printf("line power forced on: ringing allowed without the display check (bench only; 'linepower auto' undoes it)\n");
+        } else if (arg && !strcmp(arg, "auto")) {
+            line_power_forced = 0;
+            printf("line power follows the display again\n");
+        } else printf("line power %s%s\n", line_power ? "on" : "off", line_power_forced ? " (forced)" : "");
     } else if (!strcmp(cmd, "lcd")) {
         if (lcd_address() && line_power) printf("display at 0x%02X, line power on\n", lcd_address());
         else printf("no display answering at 0x27 or 0x3F (line power off, or no display fitted)\n");

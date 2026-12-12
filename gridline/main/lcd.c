@@ -6,6 +6,7 @@
 #include "board.h"
 #include "gridline.h"
 #include "driver/i2c_master.h"
+#include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdkconfig.h"
@@ -36,18 +37,21 @@ static esp_err_t byte_out(uint8_t v, uint8_t rs)
     return r;
 }
 
-static void cmd(uint8_t c)
+static esp_err_t cmd(uint8_t c)
 {
-    byte_out(c, 0);
+    esp_err_t r = byte_out(c, 0);
     if (c == 0x01 || c == 0x02) vTaskDelay(pdMS_TO_TICKS(3));
+    return r;
 }
 
-static void put_row(int row, const char *s)
+static esp_err_t put_row(int row, const char *s)   // stops at the first failed write
 {
     char line[17];
     snprintf(line, sizeof line, "%-16.16s", s);
-    cmd((uint8_t)(0x80 | (row ? 0x40 : 0x00)));
-    for (int i = 0; i < 16; i++) byte_out((uint8_t)line[i], RS);
+    if (cmd((uint8_t)(0x80 | (row ? 0x40 : 0x00))) != ESP_OK) return ESP_FAIL;
+    for (int i = 0; i < 16; i++)
+        if (byte_out((uint8_t)line[i], RS) != ESP_OK) return ESP_FAIL;
+    return ESP_OK;
 }
 
 static esp_err_t lcd_init(void)
@@ -74,7 +78,7 @@ static void describe(const lcd_status_t *s, char *top, char *bottom)
     const char *what = "";
     bottom[0] = 0;
     switch (s->state) {
-    case LS_IDLE: strcpy(top, s->slic_on ? "GRIDLINE    idle" : "GRIDLINE line off"); break;
+    case LS_IDLE: strcpy(top, s->slic_on ? "GRIDLINE    idle" : "GRIDLINE     off"); break;
     case LS_RINGING: snprintf(top, 17, "Ringing     %4d", s->ring_burst); break;
     case LS_DIALTONE: strcpy(top, "Dial tone"); break;
     case LS_DIGITS: strcpy(top, "Dialing"); snprintf(bottom, 17, "%s", s->digits); break;
@@ -109,9 +113,20 @@ static int find(void)
     return 0;
 }
 
+#define MISSES_OFF 3                                // three misses in a row (about 1.5 s): not a glitch
+
+static int misses;
+
+static void lost(void)
+{
+    if (++misses >= MISSES_OFF && line_power && !line_power_forced) {
+        line_power = 0;
+        printf("line power off (display not answering): ringing and tones blocked\n");
+    }
+}
+
 static void power_check(int *first)
 {
-    static int misses;
     if (dev && i2c_master_probe(bus, addr, 20) == ESP_OK) {
         if (!line_power) {
             lcd_init();                            // it lost its setup while the rail was down
@@ -126,9 +141,8 @@ static void power_check(int *first)
         misses = 0;
         line_power = 1;
         printf("display found at 0x%02X: line power on\n", addr);
-    } else if (++misses >= 2 && line_power) {      // two misses in a row: not a glitch
-        line_power = 0;
-        printf("line power off (display not answering): ringing and tones blocked\n");
+    } else {
+        lost();
     }
 }
 
@@ -136,22 +150,26 @@ static void lcd_task(void *arg)
 {
     char top[17], bottom[17];
     int first = 1;
-    for (int n = 4;; n++) {
-        if (n >= 5) {                               // every 500 ms
-            n = 0;
+    TickType_t next = xTaskGetTickCount();
+    for (;;) {
+        if ((int32_t)(xTaskGetTickCount() - next) >= 0) {     // every 500 ms of real time, however long a redraw took
+            next = xTaskGetTickCount() + pdMS_TO_TICKS(500);
             power_check(&first);
         }
-        if (line_power) {
+        if (line_power && dev) {
             lcd_status_t now;
             portENTER_CRITICAL(&mux);
             now = latest;
             portEXIT_CRITICAL(&mux);
             if (first || memcmp(&now, &shown, sizeof now)) {
                 describe(&now, top, bottom);
-                put_row(0, top);
-                put_row(1, bottom);
-                shown = now;
-                first = 0;
+                if (put_row(0, top) == ESP_OK && put_row(1, bottom) == ESP_OK) {
+                    shown = now;
+                    first = 0;
+                } else {
+                    first = 1;                      // redrawn once the bus answers; only the probes count misses
+                    vTaskDelay(pdMS_TO_TICKS(400));
+                }
             }
         }
         vTaskDelay(pdMS_TO_TICKS(100));
@@ -169,6 +187,7 @@ esp_err_t lcd_start(void)
         .flags.enable_internal_pullup = false,     // the carrier's 10 k pull-ups, both sides of the shifter
     };
     line_power = 0;                                 // until the display answers
+    esp_log_level_set("i2c.master", ESP_LOG_NONE);  // a missing display NACKs every probe: don't fill the console
     if (i2c_new_master_bus(&c, &bus) != ESP_OK) return ESP_FAIL;
     memset(&shown, 0xFF, sizeof shown);
     xTaskCreate(lcd_task, "lcd", 3072, NULL, 2, NULL);

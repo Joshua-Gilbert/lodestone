@@ -41,7 +41,8 @@ Other timings:
   difference. Never clip a probe's ground lead to TIP or RING.
 - **SLIC pins:** RM, F/R, SHK and PD are logic, but they sit next to TIP and RING on the module. A slipped probe
   between pins 2 and 3 puts line voltage on an ESP32 pin.
-- **PD:** never drive it high. It is left unconnected here (see the wiring table).
+- **PD:** never drive it high. It is left unconnected on the perfboard (see the wiring table); the carrier drives
+  it through a 2N7000.
 
 ## Power
 
@@ -91,7 +92,7 @@ Notes:
   a released GPIO would see 5 V, over the ESP32's 3.6 V limit. Measure PD open-circuit with the module at 5 V:
   - about 3.3 V or less: an open-drain GPIO (IO18) is fine;
   - about 5 V: use a 2N7000 (drain on PD, source on GND, gate on IO18 with 100 k to GND).
-  Stage 1 doesn't use PD.
+  The stage 1 perfboard doesn't use PD; the carrier does (below).
 - **The SHK buffer:** the KS0835F's SHK swings 0 to 4.9 V unloaded, but it is a weak output, about 10 k behind it.
   A 1 k + 2.2 k divider pulled it down to 1.1 V off-hook (0.7 V at the ESP32), so it is buffered instead:
 
@@ -118,26 +119,30 @@ Notes:
 
 ### The carrier board (variant 5)
 
-The carrier replaces the perfboard: a 5 V barrel jack through a PTC and a Schottky, a TVS on the 5 V rail, an
-MCP1826S 3.3 V regulator that feeds the kit through the header's 3V3 pins, PTCs and a 100 V TVS on TIP/RING, two
+The carrier replaces the perfboard: a 5 V barrel jack through a PTC and a Schottky, a TVS on the 5 V rail, a
+second Schottky and an MCP1826S 3.3 V regulator that feeds the kit through the header's 3V3 pins, PTCs and a 100 V TVS on TIP/RING, two
 RJ-11s in parallel, and the SHK buffer above. It adds three things the firmware drives:
 
 | Header pin | Use |
 |---|---|
-| IO18 | **PD**, through a 2N7000 (high = SLIC powered down); console `slic on|off` |
+| IO18 | **PD**, through a 2N7000 (high = SLIC powered down; the carrier's R7 holds the SLIC down until the firmware drives IO18 low, so it stays off through reset and boot); console `slic on|off` |
 | IO5 | the display's **SDA**, through a 2N7000 level shifter to 5 V |
 | IO21 | the display's **SCL**, likewise |
-| IO22 | RM, and the RING LED |
-| IO23 | SHK (buffered), and the OFF-HOOK LED |
+| IO22 | RM through 1 k, and the carrier's RING LED |
+| IO23 | SHK (buffered), and the carrier's OFF-HOOK LED |
 
 The display is a 16×2 HD44780 with a PCF8574 I2C backpack at 5 V; the firmware finds it at 0x27 or 0x3F. It shows
 the line's state on the top row and the number on the bottom.
 
-The display is also the firmware's line-power check: it runs from the same 5 V rail as the SLIC, so when it stops
-answering (barrel jack out, or JP1 pulled to run the kit from its own USB) the firmware holds RM and F/R low, stops
-any ringing and refuses `ring` and tones, until it answers again. A build with the display enabled doesn't ring
+The display is also the firmware's line-power check: it runs from the same 5 V rail as the SLIC, so when it misses
+three probes in a row (about 1.5 s: barrel jack out, or JP1 pulled to run the kit from its own USB) the firmware
+holds RM and F/R low, stops any ringing and refuses `ring` and tones, until it answers again. D6 keeps the kit's 3V3
+from backfeeding through the regulator onto the 5 V rail, so a kit on USB can't half-power the display into
+answering. `linepower force` overrides the check on the bench; `linepower auto` restores it. `slic off` blocks
+ringing the same way and reads SHK as on-hook while the SLIC is powered down. A build with the display enabled doesn't ring
 until the display has been found; a build without one (menuconfig > GRIDLINE) never blocks. R1/R2 are 1 k so that
 a mistake still can't push more than about 3 mA into an unpowered SLIC's RM or F/R input.
+
 Variant 7 uses IO5 and IO18 itself, so there the display and PD default off (menuconfig > GRIDLINE).
 
 ## Build and flash
@@ -225,6 +230,7 @@ under the address and undefined-behaviour sanitizers:
 | `in l|r` | listen to the left or right input channel (`level` shows both) |
 | `slic on\|off` | power the SLIC up or down through PD (carrier only) |
 | `lcd` | where the display was found |
+| `linepower [force\|auto]` | show, override (bench only) or restore the display-based line-power check |
 | `regs` | codec registers |
 
 ## Bench steps

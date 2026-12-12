@@ -21,13 +21,15 @@ config GRIDLINE_PIN_RM
     int "RM (ring mode) GPIO, out"
     default 22
     help
-        Header pin to the KS0835F's RM (pin 4), through 330 ohms.  IO22 also drives LED D4.
+        Header pin to the KS0835F's RM (pin 4), through a series resistor (1 k on the carrier, 330 ohms on the
+        stage 1 perfboard).  IO22 also drives the kit's own LED D4.
 
 config GRIDLINE_PIN_FR
     int "F/R (forward/reverse) GPIO, out"
     default 19
     help
-        Header pin to the KS0835F's F/R (pin 3), through 330 ohms.  IO19 is also KEY3 and LED D5.
+        Header pin to the KS0835F's F/R (pin 3), through a series resistor (1 k on the carrier, 330 ohms on the
+        stage 1 perfboard).  IO19 is also the kit's KEY3 and LED D5.
 
 config GRIDLINE_PIN_SHK
     int "SHK (switch hook) GPIO, in"
