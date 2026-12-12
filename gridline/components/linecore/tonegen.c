@@ -44,6 +44,23 @@ void tonegen_init(tonegen_t *g, int rate)
     g->amp1 = g->amp2 = 0;
     g->pos = 0;
     g->on_n = g->period_n = 0;
+    g->trim_db = 0;
+}
+
+#define TRIM_MAX 9
+
+static void set_amps(tonegen_t *g)
+{
+    const tone_spec_t *s = &specs[g->id];
+    int t = g->id == TONE_MW ? 0 : g->trim_db;
+    g->amp1 = amp_for(s->f1, s->level1 + t);
+    g->amp2 = amp_for(s->f2, s->level2 + t);
+}
+
+void tonegen_set_trim(tonegen_t *g, int db)
+{
+    g->trim_db = db < 0 ? 0 : db > TRIM_MAX ? TRIM_MAX : db;
+    set_amps(g);
 }
 
 void tonegen_set(tonegen_t *g, tone_id_t id)
@@ -54,8 +71,7 @@ void tonegen_set(tonegen_t *g, tone_id_t id)
     g->id = id;
     g->inc1 = inc_for(s->f1, g->rate);
     g->inc2 = inc_for(s->f2, g->rate);
-    g->amp1 = amp_for(s->f1, s->level1);
-    g->amp2 = amp_for(s->f2, s->level2);
+    set_amps(g);
     g->pos = 0;
     g->on_n = (uint32_t)s->on_ms * g->rate / 1000;
     g->period_n = s->off_ms ? (uint32_t)(s->on_ms + s->off_ms) * g->rate / 1000 : 0;

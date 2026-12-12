@@ -21,6 +21,7 @@ static const char *HELP =
     "  dial DIGITS       act as if DIGITS were dialed (DTMF), to try the dial plan without a phone\n"
     "  level [n]         line-in level and the DTMF receiver's last block, once a second for n s (default 5)\n"
     "  vol N             codec output volume 0-33 (30 = 0 dB, 1.5 dB steps)\n"
+    "  trim N            raise dial/ringback/busy/reorder by N dB, 0-9 (the milliwatt stays at 0 dBm0)\n"
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
     "  regs              dump the codec's registers\n"
     "  help\n";
@@ -64,6 +65,13 @@ static void run(char *line)
     } else if (!strcmp(cmd, "vol")) {
         if (!arg) printf("vol 0-33\n");
         else printf("vol %d: %s\n", atoi(arg), es8388_set_out_volume(atoi(arg)) == ESP_OK ? "ok" : "codec didn't answer");
+    } else if (!strcmp(cmd, "trim")) {
+        if (!arg) printf("trim %d dB (0-9)\n", tone_trim);
+        else {
+            int t = atoi(arg);
+            tone_trim = t < 0 ? 0 : t > 9 ? 9 : t;
+            printf("trim %d dB\n", tone_trim);
+        }
     } else if (!strcmp(cmd, "gain")) {
         if (!arg) printf("gain 0-8\n");
         else printf("gain %d: %s\n", atoi(arg), es8388_set_in_gain(atoi(arg)) == ESP_OK ? "ok" : "codec didn't answer");

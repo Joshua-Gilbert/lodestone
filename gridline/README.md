@@ -76,8 +76,8 @@ so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are fre
 | 3 F/R | 330 Ω → **IO19** | IO19 is also KEY3 and LED D5; the 330 Ω protects it if KEY3 is pressed |
 | 4 RM | 330 Ω → **IO22** | LED D4 follows it |
 | 5 SHK | 2N7000 buffer → **IO23** (below) | IO23 is also KEY4 (see below) |
-| 6 VR (audio in) | 100 nF → headphone jack tip (left) | the tones out |
-| 7 VX (audio out) | 100 nF → LINE IN jack tip (left) | the phone's audio and DTMF in |
+| 6 VR (audio in) | **10 µF non-polar** → EARPHONES plug tip (left) | the tones out; VR's input is only about 260 Ω |
+| 7 VX (audio out) | 150 nF film → LINEIN plug tip (left) | the phone's audio and DTMF in; the codec input is high-impedance |
 | 8 NC | nothing | |
 | 9 GND | supply 0 V, header GND, both jack sleeves | |
 | 10 +VDC | supply +5 V; 1000 µF + 100 nF to pin 9 | |
@@ -107,6 +107,12 @@ Notes:
 - **KEY4:** it shorts IO23 to ground, so with the buffer, pressing KEY4 reads as off-hook. That's a handy test
   without the phone: hold it down for off-hook and dial tone; brief releases are dial pulses; let go for 0.6 s
   to hang up.
+- **VR's coupling capacitor:** VR's input measured about 260 Ω. A 150 nF capacitor (about 1 kΩ at 1 kHz) made a
+  4:1 divider with it, and the tones on the line came out about 12 dB low. 10 µF non-polar (16 Ω at 1 kHz) loses
+  almost nothing; the corner is about 60 Hz. The SLIC itself passes VR to the line at about −1.6 dB.
+- **Audio cable:** one 3.5 mm stereo male-to-male cable, cut in half, gives both plugs. Use the tip (left) wire
+  and the shield of each. On the EARPHONES plug, insulate the right-channel wire (it's a live output, don't ground
+  it); on the LINEIN plug, the unused right-channel wire can go to ground.
 - **Optional pull-down:** 100 k from IO22 to GND holds RM low while the ESP32 resets.
 
 ## Build and flash
@@ -187,7 +193,8 @@ under the address and undefined-behaviour sanitizers:
 | `tone NAME` | send `dial`, `ringback`, `busy`, `reorder`, `mw` (1004 Hz, 0 dBm0) or `off` whatever the state; `tone auto` hands it back |
 | `dial DIGITS` | as if DIGITS were dialed (off-hook first) |
 | `level [n]` | line-in level and the DTMF receiver's last block, once a second for n s |
-| `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps) |
+| `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps; 33 by default) |
+| `trim N` | raise dial, ringback, busy and reorder by N dB, 0–9 (6 by default); the milliwatt isn't raised |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
 | `regs` | codec registers |
 
@@ -211,8 +218,10 @@ under the address and undefined-behaviour sanitizers:
 1. Power up with the console open. The banner shows the board variant, the pins and `ES8388 found`.
 2. **Dial tone:** lift the handset. You should get `HOOK off` and hear dial tone. Hang up: `HOOK on` follows after
    0.6 s.
-3. **Level:** off-hook, run `tone mw` and adjust `vol` until TIP–RING (CH1 − CH2) shows about 0.25 V rms. That is
-   about −10 dBm into the 2500, so dial tone at −13 dBm0 each tone is comfortable. Run `tone auto` afterwards.
+3. **Level:** off-hook, run `tone mw` and measure TIP–RING on the DVM's AC volts (it floats and ignores the
+   line's DC; a single scope probe to ground mostly shows DC and the converter's common-mode noise). Expect about
+   0.4 V rms at `vol 33`. Then `tone auto`, and set `trim` (0–9 dB, 6 by default) until dial tone sounds right in
+   the 2500.
 4. **DTMF:** dial `201` on the keypad. The console shows `DIGIT 2 (DTMF)`, `DIGIT 0`, `DIGIT 1`, then
    `NUMBER 201 -> busy`, and you hear busy at 0.5 s on, 0.5 s off. Run `level 5` while holding a key: the row and
    column levels show the twist, and the in-level should be well above −40 dBFS. Raise `gain` if it isn't.

@@ -24,6 +24,8 @@ static void audio_task(void *arg)
     static tonegen_t tg;
     dtmf_init(&dt, GL_RATE, NULL);
     tonegen_init(&tg, GL_RATE);
+    int trim = tone_trim;
+    tonegen_set_trim(&tg, trim);
     double sumsq = 0;
     int peak = 0, nsamp = 0, keys_in_sec = 0;
 #if CONFIG_GRIDLINE_IN_RIGHT
@@ -43,6 +45,7 @@ static void audio_task(void *arg)
         for (int j = 0; j < m; j++) xQueueSend(digit_q, &keys[j], 0);
         keys_in_sec += m;
 
+        if (tone_trim != trim) { trim = tone_trim; tonegen_set_trim(&tg, trim); }
         tonegen_set(&tg, (tone_id_t)tone_now);
         tonegen_fill(&tg, tone, n);
         for (int k = 0; k < n; k++) out[2 * k] = out[2 * k + 1] = tone[k];

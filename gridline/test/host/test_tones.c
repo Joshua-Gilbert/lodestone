@@ -112,6 +112,35 @@ void test_tones(void)
         CHECK(abs(buf[0]) < 100, "busy starts at %d", buf[0]);
     }
 
+    g_test = "tone trim";
+    {
+        tonegen_t g;
+        tonegen_init(&g, RATE);
+        for (int trim = 0; trim <= 12; trim += 3) {                     // 12 clamps to 9
+            int want = trim > 9 ? 9 : trim;
+            tonegen_set_trim(&g, trim);
+            for (int id = TONE_DIAL; id < TONE_COUNT; id++) {
+                tonegen_set(&g, (tone_id_t)id);
+                const tone_spec_t *s = tone_spec((tone_id_t)id);
+                int n = RATE / 2;
+                tonegen_fill(&g, buf, n);
+                int skip = RATE / 100, peak = 0;
+                for (int k = 0; k < n; k++) if (abs(buf[k]) > peak) peak = abs(buf[k]);
+                double got = db(goertzel_amp(buf + skip, s->on_ms && s->on_ms < 500 ? RATE / 5 : n - skip, s->f1));
+                double exp = s->level1 + (id == TONE_MW ? 0 : want) - 3.14;
+                CHECK(fabs(got - exp) < 0.15, "%s trim %d: %.2f dBFS, want %.2f", tone_name((tone_id_t)id), trim, got, exp);
+                CHECK(peak < 32767, "%s trim %d clips", tone_name((tone_id_t)id), trim);
+            }
+            tonegen_set(&g, TONE_OFF);
+        }
+        tonegen_set_trim(&g, 6);                                         // mid-burst: level changes, cadence goes on
+        tonegen_set(&g, TONE_BUSY);
+        tonegen_fill(&g, buf, 800);
+        uint32_t pos = g.pos;
+        tonegen_set_trim(&g, 0);
+        CHECK(g.pos == pos, "trim restarted the cadence");
+    }
+
     g_test = "tone switching";
     {
         tonegen_t g;

@@ -29,6 +29,7 @@ typedef struct {
     int32_t amp1, amp2;         // Q15 peak amplitudes
     uint32_t pos;               // samples since the tone (re)started, for the cadence
     uint32_t on_n, period_n;    // cadence in samples (period_n 0: continuous)
+    int trim_db;                // added to the call-progress tones' levels (not the milliwatt)
 } tonegen_t;
 
 const tone_spec_t *tone_spec(tone_id_t id);
@@ -36,3 +37,6 @@ const char *tone_name(tone_id_t id);
 void tonegen_init(tonegen_t *g, int rate);
 void tonegen_set(tonegen_t *g, tone_id_t id);     // the same tone again: no restart
 void tonegen_fill(tonegen_t *g, int16_t *out, int n);
+// Raise (or lower) dial, ringback, busy and reorder by db, 0..+9: the line side's gain is set once on the bench.
+// The milliwatt stays at 0 dBm0 as the reference.  Takes effect at once, without restarting the cadence.
+void tonegen_set_trim(tonegen_t *g, int db);
