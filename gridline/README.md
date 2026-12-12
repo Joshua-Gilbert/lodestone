@@ -194,7 +194,7 @@ under the address and undefined-behaviour sanitizers:
 | `dial DIGITS` | as if DIGITS were dialed (off-hook first) |
 | `level [n]` | line-in level and the DTMF receiver's last block, once a second for n s |
 | `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps; 33 by default) |
-| `trim N` | raise dial, ringback, busy and reorder by N dB, 0–9 (6 by default); the milliwatt isn't raised |
+| `trim N` | raise dial, ringback, busy and reorder by N dB, 0–9 (9 by default); the milliwatt isn't raised |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
 | `regs` | codec registers |
 
@@ -220,7 +220,7 @@ under the address and undefined-behaviour sanitizers:
    0.6 s.
 3. **Level:** off-hook, run `tone mw` and measure TIP–RING on the DVM's AC volts (it floats and ignores the
    line's DC; a single scope probe to ground mostly shows DC and the converter's common-mode noise). Expect about
-   0.4 V rms at `vol 33`. Then `tone auto`, and set `trim` (0–9 dB, 6 by default) until dial tone sounds right in
+   0.4 V rms at `vol 33`. Then `tone auto`, and set `trim` (0–9 dB, 9 by default) until dial tone sounds right in
    the 2500.
 4. **DTMF:** dial `201` on the keypad. The console shows `DIGIT 2 (DTMF)`, `DIGIT 0`, `DIGIT 1`, then
    `NUMBER 201 -> busy`, and you hear busy at 0.5 s on, 0.5 s off. Run `level 5` while holding a key: the row and

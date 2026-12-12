@@ -78,7 +78,7 @@ config GRIDLINE_DAC_VOLUME
 config GRIDLINE_TONE_TRIM_DB
     int "Raise dial, ringback, busy and reorder tones by (dB, 0-9)"
     range 0 9
-    default 6
+    default 9
     help
         The tones are generated at the precise-tone dBm0 levels; this raises them to make up for the line side's
         gain (the codec's output into the SLIC's 260-ohm VR input).  The 1004 Hz milliwatt is not raised, so it
