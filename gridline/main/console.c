@@ -56,12 +56,14 @@ static void run(char *line)
     } else if (!strcmp(cmd, "status")) {
         send(CMD_STATUS, 0);
     } else if (!strcmp(cmd, "ring")) {
-        send(CMD_RING, arg ? atoi(arg) : 0);
+        if (!line_power) printf("line power off (the display isn't answering): not ringing\n");
+        else send(CMD_RING, arg ? atoi(arg) : 0);
     } else if (!strcmp(cmd, "stop")) {
         send(CMD_STOP, 0);
     } else if (!strcmp(cmd, "tone")) {
         int t = arg ? tone_by_name(arg) : -2;
         if (t == -2) printf("tone: dial, ringback, busy, reorder, mw, off or auto\n");
+        else if (!line_power && t != TONE_OFF && t >= 0) printf("line power off (the display isn't answering): no tones\n");
         else send(CMD_TONE, t);
     } else if (!strcmp(cmd, "dial")) {
         for (const char *p = arg ? arg : ""; *p; p++)
@@ -98,8 +100,8 @@ static void run(char *line)
             printf("SLIC %s\n", slic_on ? "on" : "off (PD high: no loop, no ringing)");
         }
     } else if (!strcmp(cmd, "lcd")) {
-        if (lcd_address()) printf("display at 0x%02X\n", lcd_address());
-        else printf("no display found at 0x27 or 0x3F\n");
+        if (lcd_address() && line_power) printf("display at 0x%02X, line power on\n", lcd_address());
+        else printf("no display answering at 0x27 or 0x3F (line power off, or no display fitted)\n");
     } else if (!strcmp(cmd, "regs")) {
         es8388_dump();
     } else {

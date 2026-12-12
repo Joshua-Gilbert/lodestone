@@ -130,8 +130,14 @@ RJ-11s in parallel, and the SHK buffer above. It adds three things the firmware 
 | IO22 | RM, and the RING LED |
 | IO23 | SHK (buffered), and the OFF-HOOK LED |
 
-The display is a 16×2 HD44780 with a PCF8574 I2C backpack at 5 V; the firmware finds it at 0x27 or 0x3F and
-carries on without it if neither answers. It shows the line's state on the top row and the number on the bottom.
+The display is a 16×2 HD44780 with a PCF8574 I2C backpack at 5 V; the firmware finds it at 0x27 or 0x3F. It shows
+the line's state on the top row and the number on the bottom.
+
+The display is also the firmware's line-power check: it runs from the same 5 V rail as the SLIC, so when it stops
+answering (barrel jack out, or JP1 pulled to run the kit from its own USB) the firmware holds RM and F/R low, stops
+any ringing and refuses `ring` and tones, until it answers again. A build with the display enabled doesn't ring
+until the display has been found; a build without one (menuconfig > GRIDLINE) never blocks. R1/R2 are 1 k so that
+a mistake still can't push more than about 3 mA into an unpowered SLIC's RM or F/R input.
 Variant 7 uses IO5 and IO18 itself, so there the display and PD default off (menuconfig > GRIDLINE).
 
 ## Build and flash

@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "board.h"
+#include "gridline.h"
 #include "driver/i2c_master.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -88,21 +89,70 @@ static void describe(const lcd_status_t *s, char *top, char *bottom)
     }
 }
 
+// The display runs from the same 5 V rail as the SLIC, so its PCF8574 answering is the firmware's only view of
+// that rail: with the barrel jack out or JP1 pulled it stops answering (the level shifter's body diodes also hold
+// the bus low), and line_power stays 0 until it answers.  A build with the display enabled starts with line_power
+// 0 and only rings once the display has been found; a build without one (GRIDLINE_LCD off) never blocks.
+static int find(void)
+{
+    const uint8_t tries[] = {0x27, 0x3F};
+    for (unsigned i = 0; i < sizeof tries; i++)
+        if (i2c_master_probe(bus, tries[i], 20) == ESP_OK) {
+            if (!dev) {
+                addr = tries[i];
+                i2c_device_config_t dc = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr,
+                                          .scl_speed_hz = 100000};
+                if (i2c_master_bus_add_device(bus, &dc, &dev) != ESP_OK) return 0;
+            }
+            return tries[i] == addr;
+        }
+    return 0;
+}
+
+static void power_check(int *first)
+{
+    static int misses;
+    if (dev && i2c_master_probe(bus, addr, 20) == ESP_OK) {
+        if (!line_power) {
+            lcd_init();                            // it lost its setup while the rail was down
+            *first = 1;
+            printf("line power on (display at 0x%02X answering)\n", addr);
+        }
+        misses = 0;
+        line_power = 1;
+    } else if (!dev && find()) {
+        lcd_init();
+        *first = 1;
+        misses = 0;
+        line_power = 1;
+        printf("display found at 0x%02X: line power on\n", addr);
+    } else if (++misses >= 2 && line_power) {      // two misses in a row: not a glitch
+        line_power = 0;
+        printf("line power off (display not answering): ringing and tones blocked\n");
+    }
+}
+
 static void lcd_task(void *arg)
 {
     char top[17], bottom[17];
     int first = 1;
-    for (;;) {
-        lcd_status_t now;
-        portENTER_CRITICAL(&mux);
-        now = latest;
-        portEXIT_CRITICAL(&mux);
-        if (first || memcmp(&now, &shown, sizeof now)) {
-            describe(&now, top, bottom);
-            put_row(0, top);
-            put_row(1, bottom);
-            shown = now;
-            first = 0;
+    for (int n = 4;; n++) {
+        if (n >= 5) {                               // every 500 ms
+            n = 0;
+            power_check(&first);
+        }
+        if (line_power) {
+            lcd_status_t now;
+            portENTER_CRITICAL(&mux);
+            now = latest;
+            portEXIT_CRITICAL(&mux);
+            if (first || memcmp(&now, &shown, sizeof now)) {
+                describe(&now, top, bottom);
+                put_row(0, top);
+                put_row(1, bottom);
+                shown = now;
+                first = 0;
+            }
         }
         vTaskDelay(pdMS_TO_TICKS(100));
     }
@@ -118,17 +168,8 @@ esp_err_t lcd_start(void)
         .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = false,     // the carrier's 10 k pull-ups, both sides of the shifter
     };
+    line_power = 0;                                 // until the display answers
     if (i2c_new_master_bus(&c, &bus) != ESP_OK) return ESP_FAIL;
-    const uint8_t tries[] = {0x27, 0x3F};
-    for (unsigned i = 0; i < sizeof tries; i++)
-        if (i2c_master_probe(bus, tries[i], 50) == ESP_OK) { addr = tries[i]; break; }
-    if (!addr) {
-        i2c_del_master_bus(bus);
-        return ESP_ERR_NOT_FOUND;
-    }
-    i2c_device_config_t dc = {.dev_addr_length = I2C_ADDR_BIT_LEN_7, .device_address = addr, .scl_speed_hz = 100000};
-    if (i2c_master_bus_add_device(bus, &dc, &dev) != ESP_OK) return ESP_FAIL;
-    if (lcd_init() != ESP_OK) return ESP_FAIL;
     memset(&shown, 0xFF, sizeof shown);
     xTaskCreate(lcd_task, "lcd", 3072, NULL, 2, NULL);
     return ESP_OK;

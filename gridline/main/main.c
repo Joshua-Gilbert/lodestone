@@ -24,6 +24,7 @@ volatile int in_right = 0;
 #endif
 volatile uint32_t log_dropped;
 volatile int slic_on = 1;
+volatile int line_power = 1;           // cleared by the display probe when the 5 V rail goes down
 
 static line_t line;
 static int out_rm = -1, out_fr = -1;
@@ -45,9 +46,9 @@ static void on_event(void *ctx, const line_event_t *e)
 static void handle(const cmd_t *c)
 {
     switch (c->type) {
-    case CMD_RING: line_ring(&line, c->arg); break;
+    case CMD_RING: if (line_power) line_ring(&line, c->arg); break;
     case CMD_STOP: line_ring_stop(&line); break;
-    case CMD_TONE: line_tone_override(&line, c->arg); break;
+    case CMD_TONE: if (line_power || c->arg == TONE_OFF || c->arg < 0) line_tone_override(&line, c->arg); break;
     case CMD_DIGIT: line_dtmf(&line, (char)c->arg); break;
     case CMD_STATUS: {
         log_item_t it = {.kind = LOG_STATUS};
@@ -72,10 +73,13 @@ static void tick(void *arg)
     while (xQueueReceive(digit_q, &key, 0) == pdTRUE) line_dtmf(&line, key);
     while (xQueueReceive(cmd_q, &c, 0) == pdTRUE) handle(&c);
     line_tick(&line, now_ms(), board_shk());
-    if (line.rm != out_rm || line.fr != out_fr) {
-        board_slic_set(line.rm, line.fr);
-        out_rm = line.rm;
-        out_fr = line.fr;
+    if (!line_power && line.state == LS_RINGING) line_ring_stop(&line);
+    int rm = line_power ? line.rm : 0;              // never drive an unpowered SLIC's inputs
+    int fr = line_power ? line.fr : 0;
+    if (rm != out_rm || fr != out_fr) {
+        board_slic_set(rm, fr);
+        out_rm = rm;
+        out_fr = fr;
     }
     tone_now = line.tone;
 
@@ -147,9 +151,10 @@ void app_main(void)
     printf("ES8388 found at 0x%02X\n", board.codec_addr);
     if (audio_start() != ESP_OK) halt("I2S init failed");
 #if CONFIG_GRIDLINE_LCD
-    esp_err_t le = lcd_start();
-    if (le == ESP_OK) printf("display found at 0x%02X (SDA IO%d, SCL IO%d)\n", lcd_address(), board.lcd_sda, board.lcd_scl);
-    else printf("no display on SDA IO%d / SCL IO%d (carrying on without it)\n", board.lcd_sda, board.lcd_scl);
+    if (lcd_start() == ESP_OK)
+        printf("display on SDA IO%d / SCL IO%d: it is also the line-power check, so ringing waits until it answers\n",
+               board.lcd_sda, board.lcd_scl);
+    else printf("display I2C failed to start: line power can't be checked\n");
 #endif
     if (es8388_init(bus, board.codec_addr) != ESP_OK) halt("codec setup failed");
     es8388_set_out_volume(CONFIG_GRIDLINE_DAC_VOLUME);
