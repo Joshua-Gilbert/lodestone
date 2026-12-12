@@ -77,7 +77,7 @@ so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are fre
 | 4 RM | 330 Ω → **IO22** | LED D4 follows it |
 | 5 SHK | 2N7000 buffer → **IO23** (below) | IO23 is also KEY4 (see below) |
 | 6 VR (audio in) | **10 µF non-polar** → EARPHONES plug tip (left) | the tones out; VR's input is only about 260 Ω |
-| 7 VX (audio out) | 150 nF film → LINEIN plug tip (left) | the phone's audio and DTMF in; the codec input is high-impedance |
+| 7 VX (audio out) | 150 nF film → LINEIN plug tip | the phone's audio and DTMF in; the codec input is high-impedance. It arrives on the codec's **right** channel, which the firmware listens to |
 | 8 NC | nothing | |
 | 9 GND | supply 0 V, header GND, both jack sleeves | |
 | 10 +VDC | supply +5 V; 1000 µF + 100 nF to pin 9 | |

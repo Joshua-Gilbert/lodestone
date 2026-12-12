@@ -90,7 +90,11 @@ config GRIDLINE_ADC_PGA
     default 0
 
 config GRIDLINE_IN_RIGHT
-    bool "VX is on the line-in jack's right channel (ring), not the left (tip)"
-    default n
+    bool "Listen to the codec's right input channel"
+    default y
+    help
+        On the bench the LINEIN plug's tip wire reached the codec's right input (the left read silence), so the
+        DTMF receiver listens to the right channel.  'in l|r' on the console switches it until the next reboot;
+        'level' shows both channels.
 
 endmenu
