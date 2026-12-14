@@ -1,0 +1,128 @@
+menu "GRIDLINE"
+
+choice GRIDLINE_BOARD
+    prompt "ESP32-A1S module (codec and pin variant)"
+    default GRIDLINE_BOARD_ES8388_V5
+    help
+        The Audio Kit V2.2 comes with three A1S modules.  ES8388 "variant 5" (I2C on IO32/IO33, BCK on IO27) is the
+        common one, and the label code 2957 is one of these.  ES8388 "variant 7" has I2C on IO18/IO23 and BCK on IO5.
+        The AC101 module is the old one.  At boot the firmware looks for the codec where this choice says it is,
+        and stops if it isn't there.
+
+config GRIDLINE_BOARD_ES8388_V5
+    bool "ES8388, variant 5 (I2C IO33/IO32, BCK IO27)"
+config GRIDLINE_BOARD_ES8388_V7
+    bool "ES8388, variant 7 (I2C IO18/IO23, BCK IO5)"
+config GRIDLINE_BOARD_AC101
+    bool "AC101 (not supported yet)"
+endchoice
+
+config GRIDLINE_PIN_RM
+    int "RM (ring mode) GPIO, out"
+    default 22
+    help
+        Header pin to the KS0835F's RM (pin 4), through a series resistor (1 k on the carrier, 330 ohms on the
+        stage 1 perfboard).  IO22 also drives the kit's own LED D4.
+
+config GRIDLINE_PIN_FR
+    int "F/R (forward/reverse) GPIO, out"
+    default 19
+    help
+        Header pin to the KS0835F's F/R (pin 3), through a series resistor (1 k on the carrier, 330 ohms on the
+        stage 1 perfboard).  IO19 is also the kit's KEY3 and LED D5.
+
+config GRIDLINE_PIN_SHK
+    int "SHK (switch hook) GPIO, in"
+    default 21 if GRIDLINE_BOARD_ES8388_V7
+    default 23
+    help
+        Header pin from the KS0835F's SHK (pin 5), through a 2N7000 buffer (README).  IO23 is also KEY4, which
+        shorts it to ground: with the buffer, pressing KEY4 reads as off-hook.
+        On variant 7 IO23 is the codec's I2C, so the default there is IO21 (the speaker amplifier's shutdown,
+        unused there).
+
+config GRIDLINE_SHK_INVERTED
+    bool "SHK comes through an inverting buffer (low = off-hook)"
+    default y
+    help
+        The KS0835F's SHK is a weak output (about 10 k behind it), so a resistor divider loads it down.  With a
+        2N7000 (or NPN) buffer, its drain on the SHK GPIO with 10 k to 3V3, IO23 is low off-hook.  This setting
+        reads it that way and pulls the pin up instead of down.
+
+config GRIDLINE_PIN_PA
+    int "Speaker amplifier enable GPIO (held low), -1 for none"
+    default -1
+    help
+        The carrier board uses IO21 for the display's SCL, so the amplifier enable is not driven; the codec's
+        speaker outputs are switched off instead.  Set 21 only on a bench setup without the display.
+
+config GRIDLINE_PIN_PD
+    int "SLIC power-down GPIO (through a 2N7000: high = SLIC off), -1 for none"
+    default -1 if GRIDLINE_BOARD_ES8388_V7
+    default 18
+    help
+        Variant 7 uses IO18 for the codec's SDA, so the carrier's PD pin can't be used there.
+
+config GRIDLINE_LCD
+    bool "I2C 16x2 display (PCF8574 backpack) on the carrier"
+    default n if GRIDLINE_BOARD_ES8388_V7
+    default y
+    help
+        The carrier puts the display on IO5/IO21.  Variant 7 uses IO5 for I2S BCK, so the display needs variant 5.
+
+config GRIDLINE_PIN_SDA
+    int "Display SDA GPIO"
+    depends on GRIDLINE_LCD
+    default 5
+
+config GRIDLINE_PIN_SCL
+    int "Display SCL GPIO"
+    depends on GRIDLINE_LCD
+    default 21
+
+config GRIDLINE_FR_REST
+    int "F/R level at rest (0 or 1)"
+    range 0 1
+    default 0
+    help
+        The level that gives normal polarity: RING negative of TIP.  The KS0835F's pin table says low; its
+        polarity section says high.  Check on the bench (README) and set it here.
+
+config GRIDLINE_RINGTRIP_MS
+    int "Ring trip: SHK high this long while ringing (ms)"
+    range 20 400
+    default 60
+
+config GRIDLINE_RING_CYCLES
+    int "Ring bursts before giving up (no answer)"
+    range 1 100
+    default 10
+
+config GRIDLINE_DAC_VOLUME
+    int "Codec output volume, 0-33 (30 = 0 dB, 1.5 dB steps)"
+    range 0 33
+    default 33
+
+config GRIDLINE_TONE_TRIM_DB
+    int "Raise dial, ringback, busy and reorder tones by (dB, 0-9)"
+    range 0 9
+    default 9
+    help
+        The tones are generated at the precise-tone dBm0 levels; this raises them to make up for the line side's
+        gain (the codec's output into the SLIC's 260-ohm VR input).  The 1004 Hz milliwatt is not raised, so it
+        stays the reference.  'trim N' on the console changes it until the next reboot.
+
+config GRIDLINE_ADC_PGA
+    int "Codec line-in gain, 0-8 (3 dB steps)"
+    range 0 8
+    default 0
+
+config GRIDLINE_IN_RIGHT
+    bool "Listen to the codec's right input channel"
+    default y
+    help
+        On the bench the LINEIN plug's tip wire reached the codec's right input (the left read silence), so the
+        DTMF receiver listens to the right channel.  'in l|r' on the console switches it until the next reboot;
+        'level' shows both channels.
+
+endmenu

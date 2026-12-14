@@ -1,0 +1,120 @@
+// audio.c -- I2S to and from the ES8388 at 8 kHz: the line's audio (the SLIC's VX, on the line-in jack) into the
+// DTMF receiver, and the tone the line asks for out to the headphone jack (the SLIC's VR).  Read and write go in
+// step, a 10 ms block at a time, so the tone follows the line's state within a block or two.
+#include <math.h>
+#include <stdio.h>
+#include "board.h"
+#include "driver/i2s_std.h"
+#include "dtmf.h"
+#include "esp_clk_tree.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "gridline.h"
+#include "sdkconfig.h"
+#include "tonegen.h"
+
+static const char *TAG = "audio";
+static i2s_chan_handle_t tx, rx;
+
+static void audio_task(void *arg)
+{
+    static int16_t in[GL_BLOCK * 2], out[GL_BLOCK * 2], mono[GL_BLOCK], tone[GL_BLOCK];
+    static dtmf_t dt;
+    static tonegen_t tg;
+    dtmf_init(&dt, GL_RATE, NULL);
+    tonegen_init(&tg, GL_RATE);
+    int trim = tone_trim;
+    tonegen_set_trim(&tg, trim);
+    double sumsq = 0, sumsq_l = 0, sumsq_r = 0;
+    int peak = 0, nsamp = 0, keys_in_sec = 0;
+
+    for (;;) {
+        size_t got = 0;
+        if (i2s_channel_read(rx, in, sizeof in, &got, portMAX_DELAY) != ESP_OK) continue;
+        int n = (int)(got / 4);
+        const int ch = in_right ? 1 : 0;
+        for (int k = 0; k < n; k++) mono[k] = in[2 * k + ch];
+
+        char keys[4];
+        int m = dtmf_feed(&dt, mono, n, keys, 4);
+        for (int j = 0; j < m; j++) xQueueSend(digit_q, &keys[j], 0);
+        keys_in_sec += m;
+
+        if (tone_trim != trim) { trim = tone_trim; tonegen_set_trim(&tg, trim); }
+        tonegen_set(&tg, (tone_id_t)tone_now);
+        tonegen_fill(&tg, tone, n);
+        for (int k = 0; k < n; k++) out[2 * k] = out[2 * k + 1] = tone[k];
+        size_t put = 0;
+        i2s_channel_write(tx, out, (size_t)n * 4, &put, portMAX_DELAY);
+
+        if (level_secs > 0) {                       // the bench's level meter, once a second
+            for (int k = 0; k < n; k++) {
+                sumsq_l += (double)in[2 * k] * in[2 * k];
+                sumsq_r += (double)in[2 * k + 1] * in[2 * k + 1];
+                int v = mono[k];
+                sumsq += (double)v * v;
+                if (v < 0) v = -v;
+                if (v > peak) peak = v;
+            }
+            nsamp += n;
+            if (nsamp >= GL_RATE) {
+#define DBFS(x) (20 * log10((x) > 1e-7 ? (x) : 1e-7))
+                double rms = sqrt(sumsq / nsamp) / 32768.0;
+                double rl = sqrt(sumsq_l / nsamp) / 32768.0, rr = sqrt(sumsq_r / nsamp) / 32768.0;
+                printf("level: in rms %.1f dBFS (L %.1f, R %.1f; listening to %c), peak %.1f dBFS; dtmf last block "
+                       "row %.1f col %.1f (%c); keys %d; out %s\n",
+                       DBFS(rms), DBFS(rl), DBFS(rr), in_right ? 'R' : 'L', DBFS(peak / 32768.0), dt.last.row_dbfs,
+                       dt.last.col_dbfs, dt.last.key ? dt.last.key : '-', keys_in_sec, tone_name(tg.id));
+                sumsq = sumsq_l = sumsq_r = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
+                level_secs--;
+            }
+        } else {
+            sumsq = sumsq_l = sumsq_r = 0; peak = 0; nsamp = 0; keys_in_sec = 0;
+        }
+    }
+}
+
+esp_err_t audio_start(void)
+{
+    i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
+    cc.dma_desc_num = 4;
+    cc.dma_frame_num = GL_BLOCK;
+    cc.auto_clear = true;                           // an underrun sends silence, not the last block again
+    esp_err_t r = i2s_new_channel(&cc, &tx, &rx);
+    if (r != ESP_OK) return r;
+
+    i2s_std_config_t sc = {
+        .clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(GL_RATE),
+        .slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO),
+        .gpio_cfg = {
+            .mclk = board.mclk,
+            .bclk = board.bck,
+            .ws = board.ws,
+            .dout = board.dout,
+            .din = board.din,
+            .invert_flags = {.mclk_inv = false, .bclk_inv = false, .ws_inv = false},
+        },
+    };
+    sc.clk_cfg.clk_src = I2S_CLK_SRC_APLL;          // 2.048 MHz MCLK exactly, not divided down from 160 MHz
+    sc.clk_cfg.mclk_multiple = I2S_MCLK_MULTIPLE_256;
+    // The APLL can't make 6.144 MHz exactly; it settles 2 Hz low (0.3 ppm), and the driver warns about it when the
+    // second direction joins the same clock.  Quiet that, and report the clock it really runs at below.
+    esp_log_level_set("i2s_common", ESP_LOG_ERROR);
+    r = i2s_channel_init_std_mode(tx, &sc);
+    if (r == ESP_OK) r = i2s_channel_init_std_mode(rx, &sc);
+    esp_log_level_set("i2s_common", ESP_LOG_WARN);
+    if (r != ESP_OK) return r;
+    if ((r = i2s_channel_enable(tx)) != ESP_OK) return r;
+    if ((r = i2s_channel_enable(rx)) != ESP_OK) return r;
+    uint32_t apll = 0;
+    esp_clk_tree_src_get_freq_hz(SOC_MOD_CLK_APLL, ESP_CLK_TREE_SRC_FREQ_PRECISION_EXACT, &apll);
+    ESP_LOGI(TAG, "I2S at %d Hz (APLL %lu Hz): MCLK IO%d, BCK IO%d, WS IO%d, out IO%d, in IO%d", GL_RATE,
+             (unsigned long)apll, board.mclk, board.bck, board.ws, board.dout, board.din);
+    return ESP_OK;
+}
+
+void audio_run(void)
+{
+    xTaskCreatePinnedToCore(audio_task, "audio", 6144, NULL, 10, NULL, 1);
+}
