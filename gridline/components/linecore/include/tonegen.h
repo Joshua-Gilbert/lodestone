@@ -30,6 +30,7 @@ typedef struct {
     uint32_t pos;               // samples since the tone (re)started, for the cadence
     uint32_t on_n, period_n;    // cadence in samples (period_n 0: continuous)
     int trim_db;                // added to the call-progress tones' levels (not the milliwatt)
+    int busy_db;                // added to busy and reorder on top of trim_db
 } tonegen_t;
 
 const tone_spec_t *tone_spec(tone_id_t id);
@@ -40,3 +41,6 @@ void tonegen_fill(tonegen_t *g, int16_t *out, int n);
 // Raise (or lower) dial, ringback, busy and reorder by db, 0..+9: the line side's gain is set once on the bench.
 // The milliwatt stays at 0 dBm0 as the reference.  Takes effect at once, without restarting the cadence.
 void tonegen_set_trim(tonegen_t *g, int db);
+// Raise busy and reorder alone by db, 0..+11, on top of the trim.  The standard has them 11 dB below dial tone, and
+// the GRiD's modem hears dial tone on this line but not busy at that level.
+void tonegen_set_busy(tonegen_t *g, int db);

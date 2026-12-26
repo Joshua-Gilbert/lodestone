@@ -112,6 +112,15 @@ config GRIDLINE_TONE_TRIM_DB
         gain (the codec's output into the SLIC's 260-ohm VR input).  The 1004 Hz milliwatt is not raised, so it
         stays the reference.  'trim N' on the console changes it until the next reboot.
 
+config GRIDLINE_BUSY_BOOST_DB
+    int "Raise busy and reorder by this much more (dB, 0-11)"
+    range 0 11
+    default 11
+    help
+        The standard levels put busy and reorder 11 dB below dial tone. The GRiD's Option 331 modem hears this
+        line's dial tone but not busy at that level, so by default they are sent as loud as dial tone.
+        'busy N' on the console changes it until the next reboot.
+
 config GRIDLINE_ADC_PGA
     int "Codec line-in gain, 0-8 (3 dB steps)"
     range 0 8

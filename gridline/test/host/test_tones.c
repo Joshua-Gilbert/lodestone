@@ -141,6 +141,25 @@ void test_tones(void)
         CHECK(g.pos == pos, "trim restarted the cadence");
     }
 
+    g_test = "busy boost";
+    {
+        tonegen_t g;
+        tonegen_init(&g, RATE);
+        tonegen_set_trim(&g, 9);
+        tonegen_set_busy(&g, 20);                                        // clamps to 11: dial tone's level
+        for (int id = TONE_DIAL; id < TONE_COUNT; id++) {
+            tonegen_set(&g, (tone_id_t)id);
+            const tone_spec_t *s = tone_spec((tone_id_t)id);
+            int n = RATE / 2, skip = RATE / 100, peak = 0;
+            tonegen_fill(&g, buf, n);
+            for (int k = 0; k < n; k++) if (abs(buf[k]) > peak) peak = abs(buf[k]);
+            double got = db(goertzel_amp(buf + skip, s->on_ms && s->on_ms < 500 ? RATE / 5 : n - skip, s->f1));
+            double exp = s->level1 + (id == TONE_MW ? 0 : 9) + (id == TONE_BUSY || id == TONE_REORDER ? 11 : 0) - 3.14;
+            CHECK(fabs(got - exp) < 0.15, "%s boosted: %.2f dBFS, want %.2f", tone_name((tone_id_t)id), got, exp);
+            CHECK(peak < 32767, "%s boosted clips", tone_name((tone_id_t)id));
+        }
+    }
+
     g_test = "tone switching";
     {
         tonegen_t g;

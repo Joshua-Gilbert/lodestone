@@ -24,6 +24,7 @@ static const char *HELP =
     "  level [n]         line-in level and the DTMF receiver's last block, once a second for n s (default 5)\n"
     "  vol N             codec output volume 0-33 (30 = 0 dB, 1.5 dB steps)\n"
     "  trim N            raise dial/ringback/busy/reorder by N dB, 0-9 (the milliwatt stays at 0 dBm0)\n"
+    "  busy N            raise busy and reorder by N dB more, 0-11 (11: as loud as dial tone)\n"
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
     "  input 1|2         codec input: 1 = LIN1/RIN1, 2 = LIN2/RIN2 (default)\n"
     "  in l|r            listen to the left or right input channel\n"
@@ -82,6 +83,12 @@ static void run(char *line)
             tone_trim = t < 0 ? 0 : t > 9 ? 9 : t;
             printf("trim %d dB\n", tone_trim);
         }
+    } else if (!strcmp(cmd, "busy")) {
+        if (arg) {
+            int t = atoi(arg);
+            busy_boost = t < 0 ? 0 : t > 11 ? 11 : t;
+        }
+        printf("busy and reorder +%d dB (0-11)\n", busy_boost);
     } else if (!strcmp(cmd, "gain")) {
         if (!arg) printf("gain 0-8\n");
         else printf("gain %d: %s\n", atoi(arg), es8388_set_in_gain(atoi(arg)) == ESP_OK ? "ok" : "codec didn't answer");

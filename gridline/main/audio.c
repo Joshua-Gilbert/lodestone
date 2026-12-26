@@ -24,8 +24,9 @@ static void audio_task(void *arg)
     static tonegen_t tg;
     dtmf_init(&dt, GL_RATE, NULL);
     tonegen_init(&tg, GL_RATE);
-    int trim = tone_trim;
+    int trim = tone_trim, busy = busy_boost;
     tonegen_set_trim(&tg, trim);
+    tonegen_set_busy(&tg, busy);
     double sumsq = 0, sumsq_l = 0, sumsq_r = 0;
     int peak = 0, nsamp = 0, keys_in_sec = 0;
 
@@ -42,6 +43,7 @@ static void audio_task(void *arg)
         keys_in_sec += m;
 
         if (tone_trim != trim) { trim = tone_trim; tonegen_set_trim(&tg, trim); }
+        if (busy_boost != busy) { busy = busy_boost; tonegen_set_busy(&tg, busy); }
         tonegen_set(&tg, (tone_id_t)tone_now);
         tonegen_fill(&tg, tone, n);
         for (int k = 0; k < n; k++) out[2 * k] = out[2 * k + 1] = tone[k];

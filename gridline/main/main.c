@@ -17,6 +17,7 @@ QueueHandle_t digit_q, cmd_q, log_q;
 volatile int tone_now = TONE_OFF;
 volatile int level_secs;
 volatile int tone_trim = CONFIG_GRIDLINE_TONE_TRIM_DB;
+volatile int busy_boost = CONFIG_GRIDLINE_BUSY_BOOST_DB;
 #if CONFIG_GRIDLINE_IN_RIGHT
 volatile int in_right = 1;
 #else

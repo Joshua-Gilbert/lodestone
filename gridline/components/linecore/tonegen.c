@@ -44,15 +44,17 @@ void tonegen_init(tonegen_t *g, int rate)
     g->amp1 = g->amp2 = 0;
     g->pos = 0;
     g->on_n = g->period_n = 0;
-    g->trim_db = 0;
+    g->trim_db = g->busy_db = 0;
 }
 
 #define TRIM_MAX 9
+#define BUSY_MAX 11             // brings busy and reorder up to dial tone's level; the sum still fits 16 bits at +9
 
 static void set_amps(tonegen_t *g)
 {
     const tone_spec_t *s = &specs[g->id];
     int t = g->id == TONE_MW ? 0 : g->trim_db;
+    if (g->id == TONE_BUSY || g->id == TONE_REORDER) t += g->busy_db;
     g->amp1 = amp_for(s->f1, s->level1 + t);
     g->amp2 = amp_for(s->f2, s->level2 + t);
 }
@@ -60,6 +62,12 @@ static void set_amps(tonegen_t *g)
 void tonegen_set_trim(tonegen_t *g, int db)
 {
     g->trim_db = db < 0 ? 0 : db > TRIM_MAX ? TRIM_MAX : db;
+    set_amps(g);
+}
+
+void tonegen_set_busy(tonegen_t *g, int db)
+{
+    g->busy_db = db < 0 ? 0 : db > BUSY_MAX ? BUSY_MAX : db;
     set_amps(g);
 }
 
