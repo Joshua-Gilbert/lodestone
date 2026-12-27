@@ -126,7 +126,7 @@ config GRIDLINE_MODEM_DBM0
     range -30 0
     default -6
     help
-        The level of the answering modem's 2225/2025 Hz carrier, in the tone generator's dBm0. Dial tone, which the
+        The level of the answering modem's signal, at any speed, in the tone generator's dBm0. Dial tone, which the
         GRiD's modem hears, goes out at -4 per frequency with the default tone trim. 'carrier N' on the console
         changes it until the next reboot, from the next call on.
 

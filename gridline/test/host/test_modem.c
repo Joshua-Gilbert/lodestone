@@ -184,7 +184,7 @@ void test_modem(void)
     }
 
     g_test = "answer tones";
-    for (int how = MA_BELL; how < MA_COUNT; how++) {
+    for (int how = MA_AUTO; how < MA_COUNT; how++) {
         static int16_t o[8000 * 24];
         int16_t in[80];
         memset(&u, 0, sizeof u);
@@ -201,9 +201,9 @@ void test_modem(void)
                 in[j] = (int16_t)((t > 650 ? 1500 * sin(ph) : 0) + (t ? 0.316 * o[80 * (t - 1) + j] : 0));
             }
             modem_run(&m, in, o + 80 * t, 80);
-            if (t == 600) {
-                int f = how == MA_BELL ? 2225 : how == MA_V21 ? 1650 : 2225;
-                if (how != MA_PROBE) CHECK(u.last.sent == f, "%s sends %d at 6 s", modem_answer_name(how), u.last.sent);
+            if (t == 640) {
+                int f = how == MA_AUTO ? 2250 : how == MA_BELL ? 2225 : how == MA_V21 ? 1650 : 2225;
+                if (how != MA_PROBE) CHECK(u.last.sent == f, "%s sends %d at 6.4 s", modem_answer_name(how), u.last.sent);
                 CHECK(how == MA_PROBE || fabs(u.last.echo + 19.2) < 0.5, "echo %.1f", u.last.echo);
                 CHECK(u.last.dbfs < -60, "hears %.0f Hz at %.1f of nothing", u.last.hz, u.last.dbfs);
             }
@@ -221,14 +221,17 @@ void test_modem(void)
     g_test = "our carrier";
     {
         int16_t o[8000], z[80] = {0};
-        modem_init(&m, NULL, us_get, us_put, us_ev, &u);
+        modem_cfg_t mc;
+        modem_default_cfg(&mc);
+        mc.answer = MA_BELL;
+        modem_init(&m, &mc, us_get, us_put, us_ev, &u);
         modem_answer(&m);
         int first = -1;
-        for (int t = 0; t < 200; t++) {
+        for (int t = 0; t < 250; t++) {
             modem_run(&m, z, o, 80);
             for (int j = 0; j < 80 && first < 0; j++) if (o[j]) first = t * 10;
         }
-        CHECK(first >= 1490 && first <= 1510, "it starts at %d ms", first);
+        CHECK(first >= 1990 && first <= 2010, "it starts at %d ms", first);
         for (int t = 0; t < 100; t++) modem_run(&m, z, o + 80 * t, 80);
         double want = 20 * log10(22737.0 / 32768) - 6;
         CHECK(fabs(db(goertzel_amp(o, 8000, 2225)) - want) < 0.1, "2225 Hz at %.2f dBFS", db(goertzel_amp(o, 8000, 2225)));

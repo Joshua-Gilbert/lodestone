@@ -34,7 +34,7 @@ static const char *HELP =
     "  modem [N]         answer 300 after N rings, 0-9 (0: only 'answer'); alone: how the call stands\n"
     "  answer, hangup    the modem picks up, or hangs up\n"
     "  say TEXT          send TEXT and a Return to the caller\n"
-    "  answertone NAME   bell, v25, v21, or probe (tries them all, never connects), from the next call\n"
+    "  answertone NAME   auto (2400, 1200 or 300), or 300 only: bell, v25, v21; probe never connects; from the next call\n"
     "  carrier N         the modem's carrier level, -30 to 0 dBm0, from the next call\n"
     "  AT...             a computer's modem port from here on; 'console' brings this back\n"
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
@@ -105,7 +105,9 @@ static void run(char *line)
         if (arg) send(CMD_RINGS, atoi(arg) < 0 ? 0 : atoi(arg) > 9 ? 9 : atoi(arg));
         if (!modem_on) printf("no data call\n");
         else if (!modem_baud) printf("answering: no carrier from the caller yet\n");
-        else printf("connected at %d\n", modem_baud);
+        else if (modem_baud == 300) printf("connected at 300\n");
+        else printf("connected at %d, the caller %d dB over its noise\n", modem_baud, modem_snr);
+        if (modem_us) printf("the modem takes up to %d us of each 10 ms\n", modem_us);
     } else if (!strcmp(cmd, "answer")) {
         send(CMD_ANSWER, 0);
     } else if (!strcmp(cmd, "hangup")) {
@@ -263,13 +265,18 @@ static void call_event(const dte_ev_t *d)
         case DE_RING: hayes_ring(&hayes); break;
         case DE_CONNECT: hayes_connect(&hayes, now_ms(), d->n); break;
         case DE_END: hayes_no_carrier(&hayes); break;
-        case DE_HEARD: break;
+        case DE_HEARD: case DE_RETRAIN: break;
         }
         return;
     }
     switch (d->type) {
     case DE_RING: break;                                    // (the line's log says it)
-    case DE_CONNECT: printf("MODEM CONNECT %d (%.0f Hz at %.1f dBFS)\n", d->n, d->hz, d->dbfs); break;
+    case DE_CONNECT:
+        printf("MODEM CONNECT %d (%.1f Hz at %.1f dBFS", d->n, d->hz, d->dbfs);
+        if (d->snr > 0) printf(", %.0f dB over its noise", d->snr);
+        printf(")\n");
+        break;
+    case DE_RETRAIN: printf("MODEM training again (%.0f dB over its noise)\n", d->snr); break;
     case DE_HEARD:
         if (d->sent) printf("MODEM sends %d Hz (comes back at %.0f dBFS)", d->sent, d->echo);
         else printf("MODEM silent");
