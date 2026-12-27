@@ -17,6 +17,7 @@
 #include "gridline.h"
 #include "hayes.h"
 #include "lcd.h"
+#include "modem.h"
 #include "tonegen.h"
 
 static const char *HELP =
@@ -33,6 +34,7 @@ static const char *HELP =
     "  modem [N]         answer 300 after N rings, 0-9 (0: only 'answer'); alone: how the call stands\n"
     "  answer, hangup    the modem picks up, or hangs up\n"
     "  say TEXT          send TEXT and a Return to the caller\n"
+    "  answertone NAME   bell, v25, v21, or probe (tries them all, never connects), from the next call\n"
     "  carrier N         the modem's carrier level, -30 to 0 dBm0, from the next call\n"
     "  AT...             a computer's modem port from here on; 'console' brings this back\n"
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
@@ -116,6 +118,10 @@ static void run(char *line)
             if (rest) { xStreamBufferSend(to_line, " ", 1, 0); xStreamBufferSend(to_line, rest, strlen(rest), 0); }
             xStreamBufferSend(to_line, "\r\n", 2, 0);
         }
+    } else if (!strcmp(cmd, "answertone")) {
+        for (int i = 0; arg && i < MA_COUNT; i++)
+            if (!strcmp(arg, modem_answer_name((modem_answer_t)i))) modem_how = i;
+        printf("answers with %s\n", modem_answer_name((modem_answer_t)modem_how));
     } else if (!strcmp(cmd, "carrier")) {
         if (arg) modem_dbm0 = atoi(arg) > 0 ? 0 : atoi(arg) < -30 ? -30 : atoi(arg);
         printf("modem carrier %d dBm0\n", modem_dbm0);
@@ -265,7 +271,9 @@ static void call_event(const dte_ev_t *d)
     case DE_RING: break;                                    // (the line's log says it)
     case DE_CONNECT: printf("MODEM CONNECT %d (%.0f Hz at %.1f dBFS)\n", d->n, d->hz, d->dbfs); break;
     case DE_HEARD:
-        printf("MODEM waiting for 1270 Hz: hears %.0f Hz +-%.0f at %.1f dBFS\n", d->hz, d->spread, d->dbfs);
+        if (d->sent) printf("MODEM sends %d Hz (comes back at %.0f dBFS)", d->sent, d->echo);
+        else printf("MODEM silent");
+        printf("; loudest of 900-1500 Hz: %.0f at %.0f dBFS%s\n", d->hz, d->dbfs, d->dbfs > -36 ? "  <-- the caller" : "");
         break;
     case DE_END: show(); printf("MODEM call over: %s\n", d->why); break;
     }

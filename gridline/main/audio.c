@@ -39,7 +39,7 @@ static void call_over(const char *why)
 
 static void on_modem(void *ctx, const modem_ev_t *e)
 {
-    dte_ev_t d = {.dbfs = e->dbfs, .hz = e->hz, .spread = e->spread};
+    dte_ev_t d = {.dbfs = e->dbfs, .hz = e->hz, .sent = e->sent, .echo = e->echo};
     switch (e->type) {
     case ME_CONNECT:
         modem_baud = d.n = e->baud;
@@ -59,6 +59,7 @@ static void modem_block(const int16_t *in, int16_t *out, int n)
         modem_cfg_t c;
         modem_default_cfg(&c);
         c.tx_dbm0 = modem_dbm0;
+        c.answer = (modem_answer_t)modem_how;
         modem_init(&modem, &c, line_get, line_put, on_modem, &modem);       // (ctx set: this call has started)
         xStreamBufferReset(to_line);
         xStreamBufferReset(from_line);

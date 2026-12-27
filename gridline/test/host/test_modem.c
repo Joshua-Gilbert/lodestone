@@ -183,6 +183,41 @@ void test_modem(void)
         }
     }
 
+    g_test = "answer tones";
+    for (int how = MA_BELL; how < MA_COUNT; how++) {
+        static int16_t o[8000 * 24];
+        int16_t in[80];
+        memset(&u, 0, sizeof u);
+        modem_cfg_t mc;
+        modem_default_cfg(&mc);
+        mc.answer = (modem_answer_t)how;
+        modem_init(&m, &mc, us_get, us_put, us_ev, &u);
+        modem_answer(&m);
+        double ph = 0;
+        int mark = how == MA_V21 ? 980 : 1270;
+        for (int t = 0; t < 2400; t++) {                    // the caller speaks at 6.5 s; our echo is 10 dB down
+            for (int j = 0; j < 80; j++) {
+                ph += 2 * M_PI * mark / RATE;
+                in[j] = (int16_t)((t > 650 ? 1500 * sin(ph) : 0) + (t ? 0.316 * o[80 * (t - 1) + j] : 0));
+            }
+            modem_run(&m, in, o + 80 * t, 80);
+            if (t == 600) {
+                int f = how == MA_BELL ? 2225 : how == MA_V21 ? 1650 : 2225;
+                if (how != MA_PROBE) CHECK(u.last.sent == f, "%s sends %d at 6 s", modem_answer_name(how), u.last.sent);
+                CHECK(how == MA_PROBE || fabs(u.last.echo + 19.2) < 0.5, "echo %.1f", u.last.echo);
+                CHECK(u.last.dbfs < -60, "hears %.0f Hz at %.1f of nothing", u.last.hz, u.last.dbfs);
+            }
+        }
+        double a = db(goertzel_amp(o + 8000 * 3, 8000, 2100)), want = 20 * log10(22737.0 / 32768) - 6;
+        CHECK(how == MA_BELL || how == MA_PROBE ? a < -60 : fabs(a - want) < 0.1, "2100 Hz at %.1f at 3 s", a);
+        if (how == MA_PROBE) {
+            CHECK(!u.connect && m.held, "probe: connect %d held %d", u.connect, m.held);
+            CHECK(fabs(u.last.hz - 1275) < 1 && fabs(u.last.dbfs - db(1500 / 32768.0)) < 1, "hears %.0f at %.1f", u.last.hz, u.last.dbfs);
+        } else {
+            CHECK(u.connect == 1, "%s: connect %d", modem_answer_name(how), u.connect);
+        }
+    }
+
     g_test = "our carrier";
     {
         int16_t o[8000], z[80] = {0};

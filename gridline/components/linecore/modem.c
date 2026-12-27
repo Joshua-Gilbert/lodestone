@@ -1,5 +1,6 @@
 // modem.c -- see modem.h.
 #include "modem.h"
+#include <math.h>
 #include <string.h>
 
 void modem_default_cfg(modem_cfg_t *c)
@@ -7,6 +8,7 @@ void modem_default_cfg(modem_cfg_t *c)
     c->rate = 8000;
     c->tx_dbm0 = -6.0;
     c->on_dbfs = -46.0;
+    c->answer = MA_BELL;
     c->silence_ms = 1500;
     c->mark_ms = 200;
     c->wait_ms = 30000;
@@ -25,22 +27,108 @@ void modem_init(modem_t *m, const modem_cfg_t *c, fsk_get_fn get, fsk_put_fn put
     m->ctx = ctx;
 }
 
+typedef struct { int f1, f2, ms; } tone_step_t;         // ms 0: for as long as it takes
+
+static const tone_step_t steps_bell[] = {{2225, 0, 0}};
+static const tone_step_t steps_v25[] = {{2100, 0, 3300}, {0, 0, 75}, {2225, 0, 0}};
+static const tone_step_t steps_v21[] = {{2100, 0, 3300}, {0, 0, 75}, {1650, 0, 0}};
+// The probe: the answers a caller might want.  2250 + 2850 Hz is V.22's answer, unscrambled ones.
+static const tone_step_t steps_probe[] = {
+    {2225, 0, 4000}, {0, 0, 500}, {2100, 0, 3300}, {0, 0, 75}, {2225, 0, 4000}, {0, 0, 75}, {1650, 0, 4000}, {0, 0, 75},
+    {2250, 2850, 4000}, {2225, 0, 0},
+};
+static const tone_step_t *const steps[MA_COUNT] = {steps_bell, steps_v25, steps_v21, steps_probe};
+static const char *const answer_names[MA_COUNT] = {"bell", "v25", "v21", "probe"};
+
+const char *modem_answer_name(modem_answer_t a) { return (unsigned)a < MA_COUNT ? answer_names[a] : "?"; }
+
+static const tone_step_t *step_now(const modem_t *m) { return &steps[m->cfg.answer][m->step]; }
+
+static void listen_from(modem_t *m)                     // a fresh second for the filters
+{
+    memset(m->g1, 0, sizeof m->g1);
+    memset(m->g2, 0, sizeof m->g2);
+    memset(m->ge, 0, sizeof m->ge);
+    m->gn = m->gblocks = m->heard_ms = 0;
+    m->gc[MODEM_BINS] = 2.0f * cosf(6.2831853f * step_now(m)->f1 / m->cfg.rate);
+}
+
+// Blocks of 40 ms under a Hann window: each filter is about 50 Hz wide, so the 25 Hz steps leave no gaps, and our own
+// tone doesn't spill into the caller's band.
+static void listen(modem_t *m, const int16_t *in, int n)
+{
+    const int len = m->cfg.rate / 25;
+    float w[64];
+    for (int k = 0; k < n; k++) w[k] = in[k] * (1.0f / 32768.0f) * (0.5f - 0.5f * cosf(6.2831853f * (m->gn + k) / len));
+    for (int b = 0; b <= MODEM_BINS; b++) {
+        float c = m->gc[b], s1 = m->g1[b], s2 = m->g2[b];
+        for (int k = 0; k < n; k++) {
+            float s0 = w[k] + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        m->g1[b] = s1;
+        m->g2[b] = s2;
+    }
+    m->gn += n;
+    if (m->gn < len) return;
+    for (int b = 0; b <= MODEM_BINS; b++) {
+        m->ge[b] += m->g1[b] * m->g1[b] + m->g2[b] * m->g2[b] - m->gc[b] * m->g1[b] * m->g2[b];
+        m->g1[b] = m->g2[b] = 0;
+    }
+    m->gn = 0;
+    m->gblocks++;
+}
+
+static float bin_dbfs(const modem_t *m, int b)
+{
+    const float len = m->cfg.rate / 25.0f;
+    float a = m->gblocks ? 16.0f * m->ge[b] / (m->gblocks * len * len) : 0;     // the sine's amplitude, squared
+    return 10.0f * log10f(a > 1e-12f ? a : 1e-12f);
+}
+
 static void ev(modem_t *m, modem_ev_type_t type)
 {
-    modem_ev_t e = {.type = type, .baud = 300, .dbfs = (float)fsk_rx_dbfs(&m->rx), .hz = (float)fsk_rx_hz(&m->rx),
-                    .spread = m->rx.f_dev};
+    modem_ev_t e = {.type = type, .baud = 300, .dbfs = (float)fsk_rx_dbfs(&m->rx), .hz = (float)fsk_rx_hz(&m->rx)};
+    if (type == ME_HEARD) {
+        int best = 0;
+        for (int b = 1; b < MODEM_BINS; b++) if (bin_dbfs(m, b) > bin_dbfs(m, best)) best = b;
+        e.hz = 900 + 25 * best;
+        e.dbfs = bin_dbfs(m, best);
+        e.sent = step_now(m)->f1;
+        e.echo = e.sent ? bin_dbfs(m, MODEM_BINS) : -120;
+        if (m->cfg.answer == MA_PROBE && e.dbfs > -36) m->held = 1;
+    }
     if (m->emit) m->emit(m->ctx, &e);
 }
 
 void modem_answer(modem_t *m)
 {
-    fsk_tx_init(&m->tx, m->cfg.rate, 300, 2225, 2025, m->cfg.tx_dbm0);
-    fsk_rx_init(&m->rx, m->cfg.rate, 300, 1270, 1070, m->cfg.on_dbfs);
-    m->ms = m->mark_run = m->lost_run = m->heard_ms = 0;
+    int v21 = m->cfg.answer == MA_V21;
+    fsk_tx_init(&m->tx, m->cfg.rate, 300, v21 ? 1650 : 2225, v21 ? 1850 : 2025, m->cfg.tx_dbm0);
+    fsk_rx_init(&m->rx, m->cfg.rate, 300, v21 ? 980 : 1270, v21 ? 1180 : 1070, m->cfg.on_dbfs);
+    for (int b = 0; b < MODEM_BINS; b++) m->gc[b] = 2.0f * cosf(6.2831853f * (900 + 25 * b) / m->cfg.rate);
+    m->ms = m->mark_run = m->lost_run = m->step = m->step_ms = m->held = 0;
+    m->ph1 = m->ph2 = 0;
+    listen_from(m);
     m->state = MS_SILENCE;
 }
 
 void modem_stop(modem_t *m) { m->state = MS_OFF; }
+
+static void tones(modem_t *m, const tone_step_t *t, int16_t *out, int n)
+{
+    const float amp = 22737.0f * powf(10.0f, (float)m->cfg.tx_dbm0 / 20.0f) * (t->f2 ? 0.5f : 1.0f);
+    const float k2pi = 6.2831853f / 4294967296.0f;
+    uint32_t i1 = (uint32_t)(t->f1 * 4294967296.0 / m->cfg.rate), i2 = (uint32_t)(t->f2 * 4294967296.0 / m->cfg.rate);
+    for (int k = 0; k < n; k++) {
+        m->ph1 += i1;
+        m->ph2 += i2;
+        float v = t->f1 ? sinf((float)m->ph1 * k2pi) : 0;
+        if (t->f2) v += sinf((float)m->ph2 * k2pi);
+        out[k] = (int16_t)lrintf(amp * v);
+    }
+}
 
 static void put_online(void *ctx, uint8_t b)
 {
@@ -58,19 +146,30 @@ static void step(modem_t *m, const int16_t *in, int16_t *out, int n)        // o
     case MS_SILENCE:
         if (m->ms >= m->cfg.silence_ms) { m->state = MS_ANSWER; m->ms = 0; }
         return;
-    case MS_ANSWER:
-        fsk_tx_fill(&m->tx, out, n, NULL, NULL);
-        m->mark_run = fsk_rx_mark(&m->rx) ? m->mark_run + 1 : 0;
-        if (m->mark_run >= m->cfg.mark_ms) {
+    case MS_ANSWER: {
+        const tone_step_t *t = step_now(m);
+        if (t->ms && !m->held && m->step_ms >= t->ms) {
+            m->step++;
+            m->step_ms = 0;
+            t = step_now(m);
+            listen_from(m);
+        }
+        m->step_ms++;
+        if (!t->ms && m->cfg.answer != MA_PROBE) fsk_tx_fill(&m->tx, out, n, NULL, NULL);   // the carrier itself
+        else tones(m, t, out, n);
+        listen(m, in, n);
+        m->mark_run = m->cfg.answer != MA_PROBE && fsk_rx_mark(&m->rx) ? m->mark_run + 1 : 0;
+        if (m->mark_run >= m->cfg.mark_ms && !t->ms) {
             m->state = MS_ONLINE;
             m->ms = m->lost_run = 0;
             m->rx.bytes = m->rx.framing = 0;
             ev(m, ME_CONNECT);
             return;
         }
-        if (++m->heard_ms >= 1000) { m->heard_ms = 0; ev(m, ME_HEARD); }
+        if (++m->heard_ms >= 1000) { ev(m, ME_HEARD); listen_from(m); }
         if (m->ms >= m->cfg.wait_ms) { m->state = MS_OFF; ev(m, ME_NO_CARRIER); }
         return;
+    }
     case MS_ONLINE:
         fsk_tx_fill(&m->tx, out, n, m->ms > m->cfg.hold_ms ? m->get : NULL, m->ctx);
         m->lost_run = m->rx.carrier ? 0 : m->lost_run + 1;

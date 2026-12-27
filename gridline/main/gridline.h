@@ -40,7 +40,9 @@ typedef enum { DE_RING, DE_CONNECT, DE_HEARD, DE_END } dte_ev_type_t;
 typedef struct {
     dte_ev_type_t type;
     int n;                              // DE_RING: rings so far; DE_CONNECT: baud
-    float dbfs, hz, spread;             // DE_CONNECT, DE_HEARD: what is in the caller's band
+    float dbfs, hz;                     // DE_CONNECT, DE_HEARD: the caller's side
+    int sent;                           // DE_HEARD: our tone, Hz ...
+    float echo;                         // ... and how it comes back
     const char *why;                    // DE_END
 } dte_ev_t;
 
@@ -48,6 +50,7 @@ extern QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 extern StreamBufferHandle_t to_line, from_line;     // a data call's bytes
 extern volatile int modem_on;           // the modem has the line (the tick, from LS_DATA)
 extern volatile int modem_baud;         // 0: no caller connected
+extern volatile int modem_how;          // modem_answer_t for the next call (console 'answertone')
 extern volatile int modem_dbm0;         // our carrier's level (console 'carrier')
 extern volatile int port_quiet;         // a computer has the port: nothing but the modem's own words on it
 extern volatile int tone_now;           // tone_id_t, set by the tick, played by the audio task

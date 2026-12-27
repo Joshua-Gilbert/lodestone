@@ -237,6 +237,7 @@ under the address and undefined-behaviour sanitizers:
 | `modem [N]` | answer 300 after N rings, 0–9 (0: only on `answer`); alone, how the call stands |
 | `answer`, `hangup` | the modem picks up, or hangs up |
 | `say TEXT` | send TEXT and a Return to the caller |
+| `answertone NAME` | how the next call is answered: `bell` (2225 Hz at once, the default), `v25` (2100 Hz first), `v21` (2100 Hz, then V.21's carrier), or `probe` (each in turn, reporting what the caller sends; never connects) |
 | `carrier N` | the modem's carrier level, −30 to 0 dBm0 (−6 by default), from the next call |
 | `AT...` | hands the port to a computer as a modem port; `console` brings the console back |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |

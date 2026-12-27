@@ -13,11 +13,13 @@
 #include "gridline.h"
 #include "lcd.h"
 #include "line.h"
+#include "modem.h"
 #include "sdkconfig.h"
 
 QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 StreamBufferHandle_t to_line, from_line;
 volatile int modem_on, modem_baud, port_quiet;
+volatile int modem_how = MA_BELL;
 volatile int modem_dbm0 = CONFIG_GRIDLINE_MODEM_DBM0;
 volatile int tone_now = TONE_OFF;
 volatile int level_secs;
