@@ -23,11 +23,8 @@ SERLINK                 already loaded: says how it stands (port, speed, carrier
 SERLINK /U              hang up and unload
 ```
 
-Through GRIDLINE (`gridline/`), the ESP32 phone line with its own modem, the call is at 300 baud for now:
-
-```
-SERLINK /D:300 /B:300
-```
+Through GRIDLINE (`gridline/`), the ESP32 phone line with its own modem, the same line calls at 2400 baud; `/B:1200`
+and `/B:300` call at those speeds.
 
 Other options:
 - **`/A:n`** sets the link's GPIB address, as with `CLAUDE /A:` (default 7).

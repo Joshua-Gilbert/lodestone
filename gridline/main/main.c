@@ -1,5 +1,5 @@
 // main.c -- GRIDLINE stage 2: a one-line exchange for the GRiD's modem and the 2500.  Dial tone off-hook, DTMF and
-// pulse digits logged, the dial plan's ringback, busy or reorder, ringing with ring trip, and a 300-baud modem that
+// pulse digits logged, the dial plan's ringback, busy or reorder, ringing with ring trip, and a 300 to 2400-baud modem that
 // answers 300 and passes the call to the USB serial port.  See README.md.
 #include <stdarg.h>
 #include <stdio.h>
@@ -18,8 +18,8 @@
 
 QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 StreamBufferHandle_t to_line, from_line;
-volatile int modem_on, modem_baud, port_quiet;
-volatile int modem_how = MA_BELL;
+volatile int modem_on, modem_baud, modem_snr, modem_us, port_quiet;
+volatile int modem_how = MA_AUTO;
 volatile int modem_dbm0 = CONFIG_GRIDLINE_MODEM_DBM0;
 volatile int tone_now = TONE_OFF;
 volatile int level_secs;

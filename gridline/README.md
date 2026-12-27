@@ -4,11 +4,10 @@ The spec is the project doc "GRIDLINE: an ESP32 phone line for the GRiD's modem,
 phone". GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ESP32-A1S) with a KS0835F SLIC. The GRiD's
 Option 331 modem and the WE 2500 plug into it as if it were the phone company. Later stages make it the far end of
 the call:
-- a modem at 1200 and 2400 baud too (300 is in, below);
 - outside calls through the cell phone over Bluetooth HFP;
 - Claude's voice.
 
-Stage 2 adds the first modem: 300 baud (Bell 103), in place of the HT802, Asterisk and the USB modem in
+Stage 2 adds the modem, at 2400, 1200 or 300 baud, in place of the HT802, Asterisk and the USB modem in
 `docs/serial-link.md`. The GRiD dials 300, the box answers, and the bytes go over USB to gridlink on the Pi.
 
 Stage 1 is the exchange alone:
@@ -25,7 +24,7 @@ after a 4 s gap.
 
 | Number | Now | Later |
 |---|---|---|
-| 300 | one ring, then the modem answers | 1200 and 2400 baud |
+| 300 | one ring, then the modem answers | |
 | 252 ("CLA") | ringback, no answer | Claude's voice service (stage 5) |
 | 201 | busy | (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
 | 9 + number, or any other | reorder after the gap | an outside call through the cell phone (stage 4) |
@@ -205,8 +204,11 @@ under the address and undefined-behaviour sanitizers:
 - **modem:** whole calls against a separately written Bell 103 caller, 1,000 random bytes each way at once: our echo
   up to 37 dB over the caller, noise, 7 Hz and 1 % off, gaps between bytes; the caller going; nobody there; tones
   that aren't a 300-baud caller.
+- **v22:** calls at 2400 and 1200 with the caller's end made from the same `v22.c`: echo, noise, a second path, a
+  retrain from the caller, a jump in its phase and timing, the caller going, nobody there, and our signal's level.
 - **hayes:** gridlink's commands, `+++` and its guard, a frame's leftovers after a dropped call.
 
+`test/cross_spandsp.py` places 1200 and 2400 calls from spandsp's V.22bis modem, written by other people.
 `claude-link/tests/test_gridline.py` runs gridlink's end against the same `hayes.c`.
 
 ## Console
@@ -238,7 +240,7 @@ under the address and undefined-behaviour sanitizers:
 | `modem [N]` | answer 300 after N rings, 0–9 (0: only on `answer`); alone, how the call stands |
 | `answer`, `hangup` | the modem picks up, or hangs up |
 | `say TEXT` | send TEXT and a Return to the caller |
-| `answertone NAME` | how the next call is answered: `bell` (2225 Hz at once, the default), `v25` (2100 Hz first), `v21` (2100 Hz, then V.21's carrier), or `probe` (each in turn, reporting what the caller sends; never connects) |
+| `answertone NAME` | how the next call is answered: `auto` (the default: 2400, 1200 or 300, whichever the caller speaks); or for 300 alone `bell` (2225 Hz at once), `v25` (2100 Hz first), `v21` (2100 Hz, then V.21's carrier), or `probe` (each in turn, reporting what the caller sends; never connects) |
 | `carrier N` | the modem's carrier level, −30 to 0 dBm0 (−6 by default), from the next call |
 | `AT...` | hands the port to a computer as a modem port; `console` brings the console back |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
@@ -251,13 +253,20 @@ under the address and undefined-behaviour sanitizers:
 
 ## The modem
 
-- **What it is:** Bell 103's answering end. It sends 2225/2025 Hz and listens for 1270/1070 Hz, 300 baud, 8N1. It
-  waits 1.5 s after picking up, sends its carrier, and connects when the caller's mark has held for 200 ms. It gives
-  up after 30 s without a caller's carrier, and ends the call 0.7 s after that carrier goes.
-- **The caller's speed:** the GRiD must place a 300-baud call, so its computer side runs at 300 as well:
-  `SERLINK /D:300 /B:300`. The first 300 is the number, the second the speed.
+- **What it is:** the answering end of V.22bis (2400 bit/s), V.22 or Bell 212A (1200) and Bell 103 (300), all 8N1.
+  There is no error correction (MNP, V.42); the link's frames carry their own check.
+- **Answering:** 2 s of silence after picking up, 2100 Hz for 3.3 s, then V.22's carrier for 3 s and Bell 103's for
+  4 s by turns. The caller's reply says what it speaks:
+  - 100 ms of S1 (a V.22bis caller): both ends train at 1200 and go to 2400. `CONNECT` comes about 0.8 s later.
+  - scrambled 1s with no S1 before them: 1200.
+  - 1270 Hz: 300 baud, at any point.
+- **Giving up:** after 30 s with none of these. A call ends 0.7 s after the caller's carrier goes.
+- **At 2400** the signal is trained again when the caller asks, or when it has been bad for a second. A call doesn't
+  drop from 2400 to 1200 by itself.
+- **The caller's speed** is its computer's: `SERLINK /D:300` calls at 2400, `/B:1200` and `/B:300` at those. The
+  300 in `/D:300` is the number.
 - **On the console** (nothing sent it an AT command yet) it answers by itself and shows the call: what it hears
-  while it waits, `MODEM CONNECT 300`, the caller's bytes in hex and text, and why the call ended.
+  while it waits, `MODEM CONNECT 2400`, the caller's bytes in hex and text, and why the call ended.
 - **For a computer:** the first line that starts with `AT` makes the USB port a modem port, with nothing on it but
   the modem's own words. It knows what gridlink sends (`ATZ`, `E`, `V`, `Q`, `&C`, `&D`, `S0`), and `A`, `H`, `O`,
   `I` and `+++`. A reset makes it the console again.
@@ -316,12 +325,14 @@ because their first frame takes 5.8 s to send.
 
 ### 3. The modem, with the GRiD
 
-1. Barrel jack in, console open, the 2500 hung up. On the GRiD, load SERLINK at 300 baud: `SERLINK /D:300 /B:300`.
-2. The console shows the digits, `NUMBER 300 -> modem`, one ring, `STATE data`, a line or two of `MODEM waiting`,
-   then `MODEM CONNECT 300`. The GRiD prints `Connected: CONNECT 300`.
-3. **If it never connects,** the `MODEM waiting` lines say what the GRiD sends: about 1270 Hz means the carrier is
-   there and only weak (`dBFS` below about −46); about 1200 Hz with a wide spread is a 1200 or 2400 baud modem, so
-   the `/B:300` is missing; nothing near that band means it doesn't hear our carrier (`carrier -3`, and try again).
+1. Barrel jack in, console open, the 2500 hung up. On the GRiD: `SERLINK /D:300`, or with `/B:300` first, which asks
+   the least of the line.
+2. The console shows the digits, `NUMBER 300 -> modem`, one ring, `STATE data`, a few lines of `MODEM sends`,
+   then `MODEM CONNECT` with the speed. The GRiD prints `Connected: CONNECT 2400`. `modem` shows how clean its signal
+   is: 2400 needs about 18 dB, 1200 about 10.
+3. **If it never connects,** the `MODEM sends` lines say what the GRiD sends: about 1270 Hz means a 300-baud carrier
+   that is only weak (`dBFS` below about −46); nothing in 900–1500 Hz means it doesn't hear ours (`carrier -3`, and
+   try again).
 4. **Bytes from the GRiD:** run `CLAUDE`. With no gridlink it gets no answer, but its first frame shows on the
    console as `MODEM heard`, starting `47 01` and with readable text in it.
 5. `SERLINK /U` hangs up: `MODEM call over`, `HOOK on`.
@@ -344,5 +355,3 @@ harmonics. The scope's FFT will do for a quick look.
    dial tone.
 7. **The modem's DTMF:** if digits go missing, run `level 10` during `ATDT300` to see the level and the twist, and
    try `ATS11=95` (slower dialing).
-
-Stage 2 (the ESP32 answering 300 as a modem) starts once this works on the bench.

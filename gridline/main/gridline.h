@@ -36,13 +36,14 @@ typedef struct {
     union { line_event_t e; status_t s; };
 } log_item_t;
 
-typedef enum { DE_RING, DE_CONNECT, DE_HEARD, DE_END } dte_ev_type_t;
+typedef enum { DE_RING, DE_CONNECT, DE_HEARD, DE_RETRAIN, DE_END } dte_ev_type_t;
 typedef struct {
     dte_ev_type_t type;
     int n;                              // DE_RING: rings so far; DE_CONNECT: baud
     float dbfs, hz;                     // DE_CONNECT, DE_HEARD: the caller's side
     int sent;                           // DE_HEARD: our tone, Hz ...
     float echo;                         // ... and how it comes back
+    float snr;                          // DE_CONNECT, DE_RETRAIN: the caller's signal over its noise, dB (0 at 300)
     const char *why;                    // DE_END
 } dte_ev_t;
 
@@ -50,6 +51,8 @@ extern QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 extern StreamBufferHandle_t to_line, from_line;     // a data call's bytes
 extern volatile int modem_on;           // the modem has the line (the tick, from LS_DATA)
 extern volatile int modem_baud;         // 0: no caller connected
+extern volatile int modem_snr;          // dB, at 1200 and 2400 (0: not connected, or at 300)
+extern volatile int modem_us;           // the longest the modem has taken over a 10 ms block, this call
 extern volatile int modem_how;          // modem_answer_t for the next call (console 'answertone')
 extern volatile int modem_dbm0;         // our carrier's level (console 'carrier')
 extern volatile int port_quiet;         // a computer has the port: nothing but the modem's own words on it

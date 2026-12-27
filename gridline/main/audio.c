@@ -8,6 +8,7 @@
 #include "dtmf.h"
 #include "esp_clk_tree.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gridline.h"
@@ -39,7 +40,7 @@ static void call_over(const char *why)
 
 static void on_modem(void *ctx, const modem_ev_t *e)
 {
-    dte_ev_t d = {.dbfs = e->dbfs, .hz = e->hz, .sent = e->sent, .echo = e->echo};
+    dte_ev_t d = {.dbfs = e->dbfs, .hz = e->hz, .sent = e->sent, .echo = e->echo, .snr = e->snr};
     switch (e->type) {
     case ME_CONNECT:
         modem_baud = d.n = e->baud;
@@ -47,7 +48,8 @@ static void on_modem(void *ctx, const modem_ev_t *e)
         xQueueSend(dte_q, &d, 0);
         break;
     case ME_HEARD: d.type = DE_HEARD; xQueueSend(dte_q, &d, 0); break;
-    case ME_NO_CARRIER: call_over("no 300-baud carrier from the caller"); break;
+    case ME_RETRAIN: d.type = DE_RETRAIN; xQueueSend(dte_q, &d, 0); break;
+    case ME_NO_CARRIER: call_over("no carrier from the caller that we could use"); break;
     case ME_LOST: call_over("the caller's carrier went"); break;
     }
 }
@@ -61,6 +63,7 @@ static void modem_block(const int16_t *in, int16_t *out, int n)
         c.tx_dbm0 = modem_dbm0;
         c.answer = (modem_answer_t)modem_how;
         modem_init(&modem, &c, line_get, line_put, on_modem, &modem);       // (ctx set: this call has started)
+        modem_us = 0;
         xStreamBufferReset(to_line);
         xStreamBufferReset(from_line);
         modem_answer(&modem);
@@ -70,7 +73,13 @@ static void modem_block(const int16_t *in, int16_t *out, int n)
         modem.ctx = NULL;                                                   // ready for the next call
         if (was != MS_OFF) call_over("hung up");
     }
-    if (modem_on) modem_run(&modem, in, out, n);
+    if (modem_on) {
+        int64_t t0 = esp_timer_get_time();
+        modem_run(&modem, in, out, n);
+        int us = (int)(esp_timer_get_time() - t0);
+        if (us > modem_us) modem_us = us;
+    }
+    modem_snr = modem.ctx && modem.state == MS_ONLINE && modem.baud > 300 ? (int)v22_rx_snr(&modem.rx22) : 0;
 }
 
 static void audio_task(void *arg)

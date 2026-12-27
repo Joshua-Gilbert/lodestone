@@ -1,15 +1,18 @@
-// modem.h -- the answering end of a 300-baud call: silence, perhaps the 2100 Hz answer tone, our carrier, the
-// caller's, then data both ways until either end goes.  Bell 103 (we send 2225/2025 Hz, the caller 1270/1070) or
-// V.21 (1650/1850 and 980/1180).  Runs on blocks of line audio; bytes and events go through callbacks.
+// modem.h -- the answering end of a data call: silence, the answer tone, our carrier, the caller's, then data both ways
+// until either end goes.  It takes V.22bis (2400 bit/s), V.22 or Bell 212A (1200) and Bell 103 (300, 2225/2025 Hz from
+// us and 1270/1070 from the caller), whichever the caller speaks, or V.21 when told to.  Runs on blocks of line audio;
+// bytes and events go through callbacks.
 #pragma once
 #include <stdint.h>
 #include "fsk.h"
+#include "v22.h"
 
-typedef enum { MS_OFF, MS_SILENCE, MS_ANSWER, MS_ONLINE } modem_state_t;
+typedef enum { MS_OFF, MS_SILENCE, MS_ANSWER, MS_TRAIN, MS_ONLINE } modem_state_t;
 typedef enum {
     ME_CONNECT,         // .baud
     ME_NO_CARRIER,      // nobody answered our carrier in time
     ME_LOST,            // the caller's carrier went
+    ME_RETRAIN,         // the 2400 bit/s signal is being set up again (the caller asked, or it had got bad)
     ME_HEARD,           // once a second while waiting: what we send, how it comes back, and the strongest of 900-1500 Hz
 } modem_ev_type_t;
 typedef struct {
@@ -18,9 +21,11 @@ typedef struct {
     int sent;                       // Hz, the last second's tone (0: silence)
     float echo;                     // dBFS of it in what comes in: is it on the line?
     float hz, dbfs;                 // the caller's side
+    float snr;                      // dB, at 1200 and 2400: how clean its signal is
 } modem_ev_t;
 
 typedef enum {
+    MA_AUTO,                        // 2100 Hz for 3.3 s, then V.22's carrier and Bell 103's by turns till the caller speaks
     MA_BELL,                        // 2225 Hz at once
     MA_V25,                         // 2100 Hz for 3.3 s first, then 2225
     MA_V21,                         // 2100 Hz for 3.3 s first, then V.21's 1650
@@ -39,6 +44,7 @@ typedef struct {
     int mark_ms;                    // the caller's mark must hold this long
     int wait_ms;                    // give up
     int lost_ms;                    // the carrier gone this long: over (S10)
+    int max_baud;                   // 2400, or 1200 to leave V.22bis out
     int hold_ms;                    // after CONNECT, marks only: the caller's modem gets ready
 } modem_cfg_t;
 
@@ -47,6 +53,12 @@ typedef struct {
     modem_state_t state;
     fsk_tx_t tx;
     fsk_rx_t rx;
+    v22_tx_t tx22;
+    v22_rx_t rx22;
+    int baud;                       // online at, or training for
+    int t_ms, s1_left, asked;       // training: since the caller's S1 ended (-1: not yet); our S1 to go; we asked for it
+    int retries, was_online;
+    int bad_run, since;             // online: ms of a bad signal, and since the last training
     int ms, mark_run, lost_run, heard_ms;
     int step, step_ms, held;        // the answer's tones, one after another; held: a caller spoke, so stay on this one
     float g1[MODEM_BINS + 1], g2[MODEM_BINS + 1], gc[MODEM_BINS + 1];   // Goertzel filters: the caller's band, our tone
