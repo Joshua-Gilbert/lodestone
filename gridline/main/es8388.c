@@ -85,8 +85,8 @@ esp_err_t es8388_set_out_volume(int vol)
     if (vol > 33) vol = 33;
     esp_err_t r = wr(LOUT1VOL, (uint8_t)vol);
     r |= wr(ROUT1VOL, (uint8_t)vol);
-    r |= wr(LOUT2VOL, 0);               // the speaker outputs as low as they go
-    r |= wr(ROUT2VOL, 0);
+    r |= wr(LOUT2VOL, (uint8_t)vol);    // which pair feeds the EARPHONES jack differs between kits: both alike
+    r |= wr(ROUT2VOL, (uint8_t)vol);
     return r;
 }
 

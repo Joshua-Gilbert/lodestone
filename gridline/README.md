@@ -68,8 +68,8 @@ so IO2, IO4, IO12, IO13, IO14 and IO15 are left alone. Which header pins are fre
 
 - **ES8388 variant 5** (the common one; I2C on IO32/IO33): IO5, IO18, IO19, IO21, IO22 and IO23 are free. IO21
   is also the speaker amplifier's enable; the firmware no longer drives it (the carrier uses it for the display's
-  SCL). The codec's second output pair stays powered, at its lowest volume, because powering it down all but silences
-  the EARPHONES jack. Leave the speaker connectors empty.
+  SCL). Both of the codec's output pairs run at the same volume, because either may feed the EARPHONES jack: with the
+  second pair off or turned down, one kit's jack was all but silent. Leave the speaker connectors empty.
 - **ES8388 variant 7** (I2C on IO18/IO23, BCK on IO5): IO19, IO21 and IO22 are free.
 
 ### KS0835F module (variant 5)
