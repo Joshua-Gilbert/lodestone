@@ -1067,12 +1067,12 @@ class EmuHarness:
         m = s.m
         s.pending = []
         s.piport = None
-        if bridge in ('serial', 'modem'):
+        if bridge in ('serial', 'modem', 'modem300'):
             # SERLINK.COM on the GRiD: a null-modem cable to COM2, or the internal modem on COM1 calling the Pi's
             # USB modem through the HT802 (serial_model.py); gridlink's SerialLink / ModemLink on the Pi
             from serial_model import Uart, PiPort, Cable, ModemCall
             from gridlink.serline import SerialLink, ModemLink
-            base, irq = (0x3F8, 4) if bridge == 'modem' else (0x2F8, 3)
+            base, irq = (0x3F8, 4) if bridge != 'serial' else (0x2F8, 3)
             s.uart = m.uart = Uart(base, irq, m.clock, m.schedule)
             s.piport = PiPort(m.clock, m.schedule)
             log0 = []
@@ -1080,7 +1080,7 @@ class EmuHarness:
                 s.line = Cable(s.uart, s.piport)
                 s.transport = SerialLink('/dev/emu', baud if baud != 115200 else 19200, log=log0.append, ser=s.piport)
             else:
-                s.line = ModemCall(s.uart, s.piport)
+                s.line = ModemCall(s.uart, s.piport, line_baud=300 if bridge == 'modem300' else 2400)
                 s.transport = ModemLink('/dev/emu', 115200, log=log0.append, ser=s.piport)
             s.transport.open(); s.transport.configure()
             s.nano = None

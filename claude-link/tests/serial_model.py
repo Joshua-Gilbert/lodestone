@@ -6,7 +6,7 @@ PiPort      the Pi's end, as pyserial gives it to SerialLink / ModemLink: read()
 Cable       a null-modem cable between them, at the UART's speed.
 ModemCall   the GRiD's internal modem and the Pi's USB modem, through the HT802: Hayes commands on both ends
             (the GRiD's echoes till ATE0), ATDT rings the Pi's modem, which answers by itself (ATS0=1), CONNECT
-            2400 on both; then the bytes at 2400 baud; DTR down on either end hangs up (NO CARRIER, DCD down).
+            2400 (line_baud) on both; then the bytes at that speed; DTR down on either end hangs up (NO CARRIER, DCD down).
 Times are the emulator's microseconds (Machine.us)."""
 import collections, time
 
@@ -162,6 +162,7 @@ class Hayes:
     """One end's command interpreter."""
     def __init__(s, name):
         s.name = name; s.echo = True; s.line = b''; s.s0 = 0; s.cmds = []
+        s.busy = 0.0                                      # deaf till its result has gone out
 
 
 class ModemCall:
@@ -169,12 +170,13 @@ class ModemCall:
     the HT802 and Asterisk: `number` reaches the Pi's modem, anything else is BUSY."""
     LINE_BAUD = 2400
 
-    def __init__(s, uart, pi, number='300', ring_us=1.5e6, train_us=2.5e6):
+    def __init__(s, uart, pi, number='300', ring_us=1.5e6, train_us=2.5e6, line_baud=2400):
+        s.LINE_BAUD = line_baud
         s.uart, s.pi, s.number = uart, pi, number
         s.g = Hayes('grid'); s.p = Hayes('pi')
         s.ring_us, s.train_us = ring_us, train_us
         s.t_connect = None; s.t_hangup = None
-        s.calls = 0; s.hangups = 0; s.dialed = []
+        s.calls = 0; s.hangups = 0; s.dialed = []; s.missed = 0
         uart.peer = s
         pi.on_write = s.from_pi; pi.on_dtr = s.pi_dtr
         pi.cd = False
@@ -225,6 +227,8 @@ class ModemCall:
 
     # Hayes commands
     def _cmd_char(s, h, b, t, out):
+        if h is s.g and t - ctime(s.uart.baud()) < h.busy - 1:   # (it began while the modem was still sending)
+            s.missed += 1; return
         if h.echo: out(bytes([b]), t)
         if b != 13:
             h.line += bytes([b]); return
@@ -242,8 +246,9 @@ class ModemCall:
                 tc = t_ring + s.train_us
                 s.t_connect = tc; s.t_hangup = None; s.g_tx = s.p_tx = tc
                 s.pi.cd = True                              # (from tc: ModemLink reads CONNECT first)
-                for x in b'\r\nCONNECT 2400\r\n': s.pi.arrive(x, tc)
-                s.uart.to_grid(b'\r\nCONNECT 2400\r\n', tc)
+                said = b'\r\nCONNECT %d\r\n' % s.LINE_BAUD
+                for x in said: s.pi.arrive(x, tc)
+                s.uart.to_grid(said, tc)
             else:
                 out(b'\r\nBUSY\r\n', t + s.ring_us)
             return
@@ -255,3 +260,4 @@ class ModemCall:
                 except ValueError: pass
             if part.startswith(b'Z'): h.echo = True
         out(b'\r\nOK\r\n', t + 20000)
+        if h is s.g: h.busy = s.uart.rxq[-1][0]

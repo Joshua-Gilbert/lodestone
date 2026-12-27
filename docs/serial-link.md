@@ -100,8 +100,12 @@ stay GPIB.
     (DTR and an AT, as MODEMID does), its transmit-empty interrupt came as one IRQ 4, IIR 02h, with OUT2 off and
     on alike (OUT2 doesn't gate it). Before that, IIR stayed 01h and LSR 61h whatever IER held.
 - **Dialing (`/D:`), at install:**
-  - It sends `AT` (once more if there's no answer), `ATE0V1Q0X4` and `AT&C1&D2`. Some modems ERROR on the
+  - It sends `AT` (once more if there's no answer), `ATE0V1Q0X3` and `AT&C1&D2`. Some modems ERROR on the
     `&C1&D2` line, and either answer is fine.
+  - `X3` dials without waiting for dial tone and still reports `BUSY`. With `X4` the 1520's modem gave up on
+    GRIDLINE's dial tone after 5.5 s, at every level tried.
+  - Before each command it waits about 0.2 s. A result is read up to its CR, and at 300 baud the LF after it takes
+    33 ms more; the modem misses what is sent to it meanwhile.
   - Then it sends `ATDT` and the number, and waits up to a minute.
   - Echoed lines and `RING` are skipped. `CONNECT` succeeds. `NO CARRIER`, `NO DIALTONE`, `NO ANSWER`, `BUSY` and
     `ERROR` fail.

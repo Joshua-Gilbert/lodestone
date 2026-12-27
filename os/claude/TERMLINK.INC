@@ -294,11 +294,13 @@ lw_go:                                  ; (KSUM: DL = the driver's AL)
 .r:     jnc     .ok
         jmp     link_fail
         times   ($ - $$) & 1 db 90h       ; (hot: what follows even)
-.ok:    mov     ax, [now]
+.ok:    call    get_ticks               ; (not [now] as it was: at 300 baud the
+        mov     [now], ax               ;  write itself takes seconds)
         mov     [t_sent], ax
         mov     byte [lstate], LS_WAIT
         mov     byte [spoll_errs], 0
         jmp     pit_mark
+        times   ($ + 1 - $$) & 1 db 90h   ; (hot: what follows odd)
 
 ; NAK the Pi's last answer (it was damaged, or none came); our pending
 ; fragment stays, and so does t_sent: link_wait's ~2 s run from the frame

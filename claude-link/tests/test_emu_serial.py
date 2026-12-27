@@ -45,13 +45,27 @@ def test_modem_call_and_chat():
     out = h.serlink_out
     assert 'dialing 300' in out and 'Connected: CONNECT 2400' in out and 'COM1, 2400 baud' in out, out
     # the GRiD's modem set up, then the call; the Pi's set to answer by itself
-    assert h.line.g.cmds == ['AT', 'ATE0V1Q0X4', 'AT&C1&D2', 'ATDT300'], h.line.g.cmds
+    assert h.line.g.cmds == ['AT', 'ATE0V1Q0X3', 'AT&C1&D2', 'ATDT300'], h.line.g.cmds
     assert h.line.p.cmds == list(ModemLink.INIT) and h.line.calls == 1, h.line.p.cmds
     assert h.transport.online and h.transport.line_baud == 2400 and h.transport.frame_limit == 240
     t0 = h.m.us
     assert h.turn('hi', sim_s=60), h.screen()
     assert 'Hello over the phone line.' in h.screen(), h.screen()
     assert (h.m.us - t0) / 1e6 < 5, (h.m.us - t0) / 1e6
+    check(h)
+
+
+def test_300_baud_call_and_chat():
+    # GRIDLINE's first modem (Bell 103): the GRiD's end at 300 too, as its modem's speed follows the computer's
+    h = start([reply(('text', 'Hello at 300 baud.'))], 'modem300', '/D:300 /B:300')
+    out = h.serlink_out
+    assert 'Connected: CONNECT 300' in out and 'COM1, 300 baud' in out, out
+    assert h.transport.line_baud == 300
+    assert h.line.g.cmds == ['AT', 'ATE0V1Q0X3', 'AT&C1&D2', 'ATDT300'] and not h.line.missed, h.line.g.cmds
+    t0 = h.m.us
+    assert h.turn('hi', sim_s=120), h.screen()
+    assert 'Hello at 300 baud.' in h.screen(), h.screen()
+    print('    300 baud: a short turn in %.1f s' % ((h.m.us - t0) / 1e6))
     check(h)
 
 

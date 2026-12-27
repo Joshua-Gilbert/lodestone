@@ -848,6 +848,7 @@ dial:   mov     dx, s_modem
         call    tputz
         mov     dx, s_crlf
         call    tputs
+        call    settle
         mov     si, at_d                ; ATDT and the number
         call    sendz
         mov     si, o_num
@@ -891,6 +892,7 @@ dial:   mov     dx, s_modem
 ; send the AT command at SI (ends 0, with its CR); CF unless OK comes
 ; within BX ticks (lines before it, the command's echo, skipped)
 atcmd:  push    bx
+        call    settle
         call    sendz
         pop     bx
         call    tick
@@ -903,6 +905,12 @@ atcmd:  push    bx
         jne     .l
         stc
 .x:     ret
+
+; The modem's result is read up to its CR; the LF after it takes 33 ms more
+; at 300 baud, and a modem still sending misses a command's first letters.
+; SI kept
+settle: mov     cx, 4                   ; (165 ms or more)
+        jmp     wticks
 
 ; the 0-ended string at SI out (polled)
 sendz:  push    es
@@ -1269,7 +1277,9 @@ t0      dw      0
 o_num   times 32 db 0
 line    times 40 db '$'
 at_at   db      'AT', 13, 0
-at_set  db      'ATE0V1Q0X4', 13, 0
+; X3, not X4: the modem dials without waiting to hear dial tone (the 1520's
+; can refuse a good one), and still says BUSY
+at_set  db      'ATE0V1Q0X3', 13, 0
 at_cd   db      'AT&C1&D2', 13, 0
 at_d    db      'ATDT', 0
 at_cr   db      13, 0
