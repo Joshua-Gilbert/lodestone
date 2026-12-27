@@ -460,7 +460,7 @@ every byte checked.
 ## Files
 
 - `gridlink/` - the Pi service (Python 3.11+, for `tomllib` to read the config; `pyserial`, `pyte`, `pillow`; `anthropic` for chat).
-  `serline.py`: the serial and modem transports for SERLINK.COM.
+  `serline.py`: the serial, modem and GRIDLINE transports for SERLINK.COM.
   Term: `term.py` (the pty), `termscreen.py` (pyte, the cell diff), `router.py`
   (chat, Term or web), `mcp.py` (the MCP server and its socket). Pictures:
   `picture.py` (the encoder, dithering), `plot.py` (plots in one bit),

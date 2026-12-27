@@ -7,6 +7,7 @@
 
 typedef struct {                // what the display shows; the line tick fills it in
     line_state_t state;
+    int baud;                   // a data call: 0 till the caller's carrier
     char digits[16];
     int ring_burst;             // the burst under way while ringing (from 1)
     int slic_on;

@@ -11,11 +11,67 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gridline.h"
+#include "modem.h"
 #include "sdkconfig.h"
 #include "tonegen.h"
 
 static const char *TAG = "audio";
 static i2s_chan_handle_t tx, rx;
+
+static modem_t modem;
+
+static int line_get(void *ctx)
+{
+    uint8_t b;
+    return xStreamBufferReceive(to_line, &b, 1, 0) == 1 ? b : -1;
+}
+
+static void line_put(void *ctx, uint8_t b) { xStreamBufferSend(from_line, &b, 1, 0); }
+
+static void call_over(const char *why)
+{
+    dte_ev_t d = {.type = DE_END, .why = why};
+    cmd_t c = {CMD_HANGUP, 0};
+    modem_baud = 0;
+    xQueueSend(cmd_q, &c, 0);
+    xQueueSend(dte_q, &d, 0);
+}
+
+static void on_modem(void *ctx, const modem_ev_t *e)
+{
+    dte_ev_t d = {.dbfs = e->dbfs, .hz = e->hz, .sent = e->sent, .echo = e->echo};
+    switch (e->type) {
+    case ME_CONNECT:
+        modem_baud = d.n = e->baud;
+        d.type = DE_CONNECT;
+        xQueueSend(dte_q, &d, 0);
+        break;
+    case ME_HEARD: d.type = DE_HEARD; xQueueSend(dte_q, &d, 0); break;
+    case ME_NO_CARRIER: call_over("no 300-baud carrier from the caller"); break;
+    case ME_LOST: call_over("the caller's carrier went"); break;
+    }
+}
+
+// The modem's turn at the line, while the tick says so.
+static void modem_block(const int16_t *in, int16_t *out, int n)
+{
+    if (modem_on && modem.state == MS_OFF && !modem.ctx) {
+        modem_cfg_t c;
+        modem_default_cfg(&c);
+        c.tx_dbm0 = modem_dbm0;
+        c.answer = (modem_answer_t)modem_how;
+        modem_init(&modem, &c, line_get, line_put, on_modem, &modem);       // (ctx set: this call has started)
+        xStreamBufferReset(to_line);
+        xStreamBufferReset(from_line);
+        modem_answer(&modem);
+    } else if (!modem_on && modem.ctx) {
+        int was = modem.state;
+        modem_stop(&modem);
+        modem.ctx = NULL;                                                   // ready for the next call
+        if (was != MS_OFF) call_over("hung up");
+    }
+    if (modem_on) modem_run(&modem, in, out, n);
+}
 
 static void audio_task(void *arg)
 {
@@ -38,7 +94,7 @@ static void audio_task(void *arg)
         for (int k = 0; k < n; k++) mono[k] = in[2 * k + ch];
 
         char keys[4];
-        int m = dtmf_feed(&dt, mono, n, keys, 4);
+        int m = modem_on ? 0 : dtmf_feed(&dt, mono, n, keys, 4);
         for (int j = 0; j < m; j++) xQueueSend(digit_q, &keys[j], 0);
         keys_in_sec += m;
 
@@ -46,6 +102,7 @@ static void audio_task(void *arg)
         if (busy_boost != busy) { busy = busy_boost; tonegen_set_busy(&tg, busy); }
         tonegen_set(&tg, (tone_id_t)tone_now);
         tonegen_fill(&tg, tone, n);
+        modem_block(mono, tone, n);                 // (in the tone's place)
         for (int k = 0; k < n; k++) out[2 * k] = out[2 * k + 1] = tone[k];
         size_t put = 0;
         i2s_channel_write(tx, out, (size_t)n * 4, &put, portMAX_DELAY);
@@ -64,7 +121,7 @@ static void audio_task(void *arg)
 #define DBFS(x) (20 * log10((x) > 1e-7 ? (x) : 1e-7))
                 double rms = sqrt(sumsq / nsamp) / 32768.0;
                 double rl = sqrt(sumsq_l / nsamp) / 32768.0, rr = sqrt(sumsq_r / nsamp) / 32768.0;
-                printf("level: in rms %.1f dBFS (L %.1f, R %.1f; listening to %c), peak %.1f dBFS; dtmf last block "
+                say("level: in rms %.1f dBFS (L %.1f, R %.1f; listening to %c), peak %.1f dBFS; dtmf last block "
                        "row %.1f col %.1f (%c); keys %d; out %s\n",
                        DBFS(rms), DBFS(rl), DBFS(rr), in_right ? 'R' : 'L', DBFS(peak / 32768.0), dt.last.row_dbfs,
                        dt.last.col_dbfs, dt.last.key ? dt.last.key : '-', keys_in_sec, tone_name(tg.id));

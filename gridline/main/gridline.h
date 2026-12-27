@@ -4,17 +4,22 @@
 //                                 posts what happens to log_q
 //   audio task                    I2S in and out at 8 kHz in 10 ms blocks: DTMF receiver -> digit_q; tone_now -> out
 //   log task                      prints log_q on the console
-//   console task                  reads commands from the console -> cmd_q (codec settings directly)
+//   port task (console.c)         owns the USB serial port: the bench console, or, once a computer sends it an AT
+//                                 command, the modem's port (hayes.c); reads dte_q, from_line; writes cmd_q, to_line
+//
+// A data call: the tick enters LS_DATA and sets modem_on; the audio task runs the modem on the line and reports to
+// dte_q; the bytes go through to_line and from_line.  Whichever end goes, the audio task posts DE_END last.
 #pragma once
 #include <stdint.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/stream_buffer.h"
 #include "line.h"
 
 #define GL_RATE 8000
 #define GL_BLOCK 80                     // 10 ms
 
-typedef enum { CMD_RING, CMD_STOP, CMD_TONE, CMD_DIGIT, CMD_STATUS } cmd_type_t;
+typedef enum { CMD_RING, CMD_STOP, CMD_TONE, CMD_DIGIT, CMD_STATUS, CMD_ANSWER, CMD_HANGUP, CMD_RINGS } cmd_type_t;
 typedef struct { cmd_type_t type; int arg; } cmd_t;
 
 typedef struct {
@@ -31,7 +36,23 @@ typedef struct {
     union { line_event_t e; status_t s; };
 } log_item_t;
 
-extern QueueHandle_t digit_q, cmd_q, log_q;
+typedef enum { DE_RING, DE_CONNECT, DE_HEARD, DE_END } dte_ev_type_t;
+typedef struct {
+    dte_ev_type_t type;
+    int n;                              // DE_RING: rings so far; DE_CONNECT: baud
+    float dbfs, hz;                     // DE_CONNECT, DE_HEARD: the caller's side
+    int sent;                           // DE_HEARD: our tone, Hz ...
+    float echo;                         // ... and how it comes back
+    const char *why;                    // DE_END
+} dte_ev_t;
+
+extern QueueHandle_t digit_q, cmd_q, log_q, dte_q;
+extern StreamBufferHandle_t to_line, from_line;     // a data call's bytes
+extern volatile int modem_on;           // the modem has the line (the tick, from LS_DATA)
+extern volatile int modem_baud;         // 0: no caller connected
+extern volatile int modem_how;          // modem_answer_t for the next call (console 'answertone')
+extern volatile int modem_dbm0;         // our carrier's level (console 'carrier')
+extern volatile int port_quiet;         // a computer has the port: nothing but the modem's own words on it
 extern volatile int tone_now;           // tone_id_t, set by the tick, played by the audio task
 extern volatile int level_secs;         // console 'level n': the audio task reports for n seconds
 extern volatile int tone_trim;          // dB added to the call-progress tones (console 'trim')
@@ -41,6 +62,8 @@ extern volatile int line_power;         // 0: the 5 V rail is down (the display 
 extern volatile int line_power_forced;  // console 'linepower force': ignore the display check (bench only)
 extern volatile int slic_on;            // the SLIC powered (console 'slic on|off', through PD)
 extern volatile uint32_t log_dropped;
+
+void say(const char *fmt, ...) __attribute__((format(printf, 1, 2)));    // to the console, unless port_quiet
 
 esp_err_t audio_start(void);
 void audio_run(void);

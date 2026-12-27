@@ -12,7 +12,7 @@ from . import glp, __version__
 from .config import BAUDS, GPIB_ADDR, Config, MODELS, int_in
 from .link import AR488Serial, DebugTrace, serve
 from .pico import PicoBridge
-from .serline import SerialLink, ModemLink
+from .serline import SerialLink, ModemLink, GridlineLink
 from .router import build_link
 
 GLYPHS = glp.GLYPH_TEXT
@@ -96,8 +96,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog='gridlink', description='Claude for GRiD - Pi side')
     ap.add_argument('--config', help='TOML settings file')
     ap.add_argument('--port'); ap.add_argument('--baud', type=int); ap.add_argument('--address', type=int)
-    ap.add_argument('--bridge', choices=['pico', 'ar488', 'serial', 'modem'],
-                    help='which bridge (default: pico); serial or modem: SERLINK.COM on the GRiD, no GPIB')
+    ap.add_argument('--bridge', choices=['pico', 'ar488', 'serial', 'modem', 'gridline'],
+                    help='which bridge (default: pico); serial, modem or gridline: SERLINK.COM on the GRiD, no GPIB')
     ap.add_argument('--model', help='opus, sonnet, haiku, fable or a model id')
     ap.add_argument('--mode', choices=['ask', 'edits', 'auto'])
     ap.add_argument('--console', action='store_true', help='chat in this terminal, no GRiD')
@@ -147,6 +147,10 @@ def main(argv=None):
         port = cfg.port if cfg.port != 'auto' else '/dev/ttyACM0'
         t = ModemLink(port, a.baud if a.baud is not None else (cfg.baud if cfg.baud_set else 115200), log=log)
         how = 'a modem on %s' % port
+    elif cfg.bridge == 'gridline':          # GRIDLINE, the phone line and its modem (SERLINK /D:300 /B:300)
+        port = cfg.port if cfg.port != 'auto' else '/dev/ttyUSB0'
+        t = GridlineLink(port, a.baud if a.baud is not None else (cfg.baud if cfg.baud_set else 115200), log=log)
+        how = 'GRIDLINE on %s' % port
     elif cfg.bridge == 'ar488':
         port = cfg.port if cfg.port != 'auto' else '/dev/ttyUSB0'
         t = AR488Serial(port, cfg.baud, cfg.address, log=log)

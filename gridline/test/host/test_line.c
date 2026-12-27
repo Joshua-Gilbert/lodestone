@@ -19,7 +19,7 @@ typedef struct {
     // what came out
     char log[4096];
     int nlog;
-    int offs, ons, routes, trips, noans, refused, timeouts;
+    int offs, ons, routes, trips, calls, noans, refused, timeouts;
     route_t last_route;
     uint32_t trip_ms, t_shk_rise, t_rm_low;
     int max_rm_after_shk;       // ms that RM stayed high after SHK rose
@@ -42,6 +42,7 @@ static void on_event(void *ctx, const line_event_t *e)
     case LE_ROUTE: s->routes++; s->last_route = e->route; break;
     case LE_RING_TRIP: s->trips++; s->trip_ms = e->ms; break;
     case LE_NO_ANSWER: s->noans++; break;
+    case LE_CALL: s->calls++; break;
     case LE_REFUSED: s->refused++; break;
     case LE_TIMEOUT: s->timeouts++; break;
     case LE_DIGIT: if (s->nd < 31) s->digits[s->nd++] = e->digit, s->digits[s->nd] = 0; break;
@@ -137,10 +138,44 @@ void test_line(void)
     STATE_IS(&s, LS_RINGBACK);
     CHECK(!strcmp(s.digits, "300"), "digits \"%s\"", s.digits);
     CHECK(s.l.tone == TONE_RINGBACK, "tone %s", tone_name(s.l.tone));
-    run(&s, 20000);
+    run(&s, 1500);
     STATE_IS(&s, LS_RINGBACK);
+    run(&s, 600);                                           // one ring, then the modem answers
+    STATE_IS(&s, LS_DATA);
+    CHECK(s.l.tone == TONE_OFF && s.calls == 1, "tone %s, %d rings", tone_name(s.l.tone), s.calls);
+    run(&s, 120000);                                        // for as long as the call lasts
+    STATE_IS(&s, LS_DATA);
+    line_hangup(&s.l);
+    STATE_IS(&s, LS_LOCKOUT);
     on_hook(&s);
     STATE_IS(&s, LS_IDLE);
+
+    g_test = "line modem not answering by itself";
+    sim_init(&s, NULL);
+    s.l.cfg.modem_rings = 0;
+    CHECK(line_answer(&s.l) == -1, "answered with nothing ringing");
+    off_hook(&s);
+    press(&s, "300", 100, 100);
+    run(&s, 19000);
+    STATE_IS(&s, LS_RINGBACK);
+    CHECK(s.calls == 4, "%d rings in 19 s", s.calls);
+    CHECK(line_answer(&s.l) == 0, "ATA refused");
+    STATE_IS(&s, LS_DATA);
+    on_hook(&s);
+    STATE_IS(&s, LS_IDLE);
+    s.l.cfg.modem_rings = 2;
+    off_hook(&s);
+    press(&s, "300", 100, 100);
+    run(&s, 7500);
+    STATE_IS(&s, LS_RINGBACK);
+    run(&s, 500);
+    STATE_IS(&s, LS_DATA);
+    on_hook(&s);
+    off_hook(&s);
+    press(&s, "252", 100, 100);                             // Claude's number still just rings
+    CHECK(line_answer(&s.l) == -1, "the modem answered 252");
+    run(&s, 20000);
+    STATE_IS(&s, LS_RINGBACK);
 
     g_test = "line DTMF 201 busy";
     sim_init(&s, NULL);
@@ -296,6 +331,7 @@ void test_line(void)
     press(&s, "300", 95, 95);
     STATE_IS(&s, LS_RINGBACK);
     run(&s, 30000);
+    STATE_IS(&s, LS_DATA);
     on_hook(&s);
     STATE_IS(&s, LS_IDLE);
     s.shk = 1;

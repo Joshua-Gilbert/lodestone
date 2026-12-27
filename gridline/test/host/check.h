@@ -68,3 +68,5 @@ void test_dtmf(void);
 void test_hook(void);
 void test_ring(void);
 void test_line(void);
+void test_modem(void);
+void test_hayes(void);

@@ -8,6 +8,8 @@ SerialLink   a null-modem cable from the GRiD's COM2 to a USB serial adapter (--
 ModemLink    a USB modem the GRiD dials (--bridge modem): its internal 2400-baud modem on COM1, through the
              Grandstream HT802 and Asterisk (docs/serial-link.md).  The modem answers by itself (ATS0=1); when the
              carrier goes, it is set up again for the next call.
+GridlineLink the same over GRIDLINE's USB port (--bridge gridline; gridline/): the phone line and the answering modem
+             in one box.  Its port has no carrier-detect line, and DTR and RTS reset it.
 
 Each frame to the GRiD is kept to about a second on the line (frame_limit), so a 2400-baud link answers within
 CLAUDE.COM's 2 s and the GRiD isn't held for long by one read.
@@ -87,6 +89,7 @@ class SerialLink(PortKeeper):
 
 class ModemLink(SerialLink):
     """A USB modem the GRiD calls: set up to answer by itself; online from CONNECT till the carrier goes."""
+    USES_DTR = True                             # DTR up to be ready, down to hang up
     INIT = ('ATZ', 'ATE0V1Q0', 'AT&C1&D2', 'ATS0=1')
 
     def __init__(s, port='/dev/ttyACM0', baud=115200, log=print, ser=None, line_baud=2400, opener=None):
@@ -122,8 +125,9 @@ class ModemLink(SerialLink):
 
     def setup(s):
         """-> whether the modem answered its ATZ."""
-        try: s.ser.dtr = True
-        except Exception: pass
+        if s.USES_DTR:
+            try: s.ser.dtr = True
+            except Exception: pass
         ok = True
         for c in s.INIT:
             r = s._cmd(c)
@@ -169,5 +173,78 @@ class ModemLink(SerialLink):
                 s.log('modem: ringing')
             elif line.startswith(b'NO CARRIER'):
                 s.log('modem: no connection (%s)' % line.decode('latin1'))
+            else:
+                s._other_line(line)
         if len(s.lbuf) > 256: s.lbuf = s.lbuf[-64:]
         return b''
+
+    def _other_line(s, line):
+        pass
+
+
+class GridlineLink(ModemLink):
+    """GRIDLINE's modem port (gridline/, hayes.c): ModemLink's commands over a CP2102 whose DTR and RTS drive the
+    ESP32's reset, so both stay down, and which has no carrier detect, so a call ends with the modem's own NO CARRIER
+    and is hung up with +++ and ATH0."""
+    USES_DTR = False
+    BOOTED = b'GRIDLINE stage'                  # its banner: it was reset, and is a bench console again
+    GONE = b'\r\nNO CARRIER\r\n'
+    QUIET = 0.25                                # (the same words inside a frame have the rest of it after them)
+    GUARD = 1.1
+    TRIES = 4                                   # opening the port may reset it all the same: it boots in about 1 s
+
+    def __init__(s, port='/dev/ttyUSB0', baud=115200, log=print, ser=None, line_baud=300, opener=None):
+        ModemLink.__init__(s, port, baud, log, ser, line_baud, opener)
+        s.version = 'gridline'
+        s.tail = b''; s.t_tail = 0.0
+
+    def _open_port(s):
+        if s.opener is not None:
+            ser = s.opener(s.port)
+        else:
+            import serial
+            ser = serial.Serial()
+            ser.port, ser.baudrate, ser.timeout, ser.write_timeout = s.port, s.baud, 0.05, 10
+            ser.dtr = False; ser.rts = False    # (before it opens)
+            ser.open()
+        try:
+            ser.reset_input_buffer()
+        except BaseException:
+            _close(ser); raise
+        return ser
+
+    def setup(s):
+        for _ in range(s.TRIES):
+            if ModemLink.setup(s): return True
+        return False
+
+    def carrier(s):
+        return True
+
+    def hangup(s):
+        if s.online:
+            time.sleep(s.GUARD); s._write(b'+++')
+            time.sleep(s.GUARD); s._write(b'ATH0\r')
+        s.online = False; s.tail = b''; s.lbuf = b''
+
+    def _read(s):
+        if not s.online:
+            d = ModemLink._read(s)
+            if s.online: s.tail = d[-40:]; s.t_tail = time.monotonic()
+            return d
+        d = SerialLink._read(s)
+        now = time.monotonic()
+        if d:
+            s.tail = (s.tail + d)[-40:]; s.t_tail = now
+        elif now - s.t_tail > s.QUIET:
+            if s.tail.endswith(s.GONE):
+                s.log('modem: the call ended'); s.online = False; s.tail = b''; s.lbuf = b''
+            elif s.BOOTED in s.tail:
+                s._other_line(s.BOOTED)
+        return d
+
+    def _other_line(s, line):
+        if line.startswith(s.BOOTED):
+            s.log('modem: GRIDLINE was reset: setting it up again')
+            s.online = False; s.tail = b''
+            s.setup()

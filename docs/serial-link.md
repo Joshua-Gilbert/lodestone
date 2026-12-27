@@ -23,6 +23,12 @@ SERLINK                 already loaded: says how it stands (port, speed, carrier
 SERLINK /U              hang up and unload
 ```
 
+Through GRIDLINE (`gridline/`), the ESP32 phone line with its own modem, the call is at 300 baud for now:
+
+```
+SERLINK /D:300 /B:300
+```
+
 Other options:
 - **`/A:n`** sets the link's GPIB address, as with `CLAUDE /A:` (default 7).
 - **`/I:nn`** sets the vector (hex, default 60).
@@ -43,11 +49,17 @@ venv/bin/python -m gridlink --bridge modem --port /dev/ttyACM0
 venv/bin/python -m gridlink --bridge serial --port /dev/ttyUSB0 --baud 19200
 ```
 
+GRIDLINE's USB port has its own bridge, because it has no carrier detect and DTR would reset it:
+
+```
+venv/bin/python -m gridlink --bridge gridline --port /dev/ttyUSB0
+```
+
 Or in `config.toml`:
 
 ```
 [bridge]
-kind = "modem"            # or "serial"
+kind = "modem"            # or "serial", or "gridline"
 port = "/dev/ttyACM0"
 ```
 

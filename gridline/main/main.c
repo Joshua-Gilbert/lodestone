@@ -1,5 +1,7 @@
-// main.c -- GRIDLINE stage 1: a one-line exchange for the GRiD's modem and the 2500.  Dial tone off-hook, DTMF and
-// pulse digits logged, the dial plan's ringback, busy or reorder, and ringing with ring trip.  See README.md.
+// main.c -- GRIDLINE stage 2: a one-line exchange for the GRiD's modem and the 2500.  Dial tone off-hook, DTMF and
+// pulse digits logged, the dial plan's ringback, busy or reorder, ringing with ring trip, and a 300-baud modem that
+// answers 300 and passes the call to the USB serial port.  See README.md.
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include "board.h"
@@ -11,9 +13,14 @@
 #include "gridline.h"
 #include "lcd.h"
 #include "line.h"
+#include "modem.h"
 #include "sdkconfig.h"
 
-QueueHandle_t digit_q, cmd_q, log_q;
+QueueHandle_t digit_q, cmd_q, log_q, dte_q;
+StreamBufferHandle_t to_line, from_line;
+volatile int modem_on, modem_baud, port_quiet;
+volatile int modem_how = MA_BELL;
+volatile int modem_dbm0 = CONFIG_GRIDLINE_MODEM_DBM0;
 volatile int tone_now = TONE_OFF;
 volatile int level_secs;
 volatile int tone_trim = CONFIG_GRIDLINE_TONE_TRIM_DB;
@@ -33,6 +40,15 @@ static int out_rm = -1, out_fr = -1;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+void say(const char *fmt, ...)
+{
+    if (port_quiet) return;
+    va_list a;
+    va_start(a, fmt);
+    vprintf(fmt, a);
+    va_end(a);
+}
+
 static void post(const log_item_t *it)
 {
     if (xQueueSend(log_q, it, 0) != pdTRUE) log_dropped++;
@@ -43,6 +59,10 @@ static void on_event(void *ctx, const line_event_t *e)
     log_item_t it = {.kind = LOG_EVENT};
     it.e = *e;
     post(&it);
+    if (e->type == LE_CALL) {
+        dte_ev_t d = {.type = DE_RING, .n = e->n};
+        xQueueSend(dte_q, &d, 0);
+    }
 }
 
 static void handle(const cmd_t *c)
@@ -52,6 +72,9 @@ static void handle(const cmd_t *c)
     case CMD_STOP: line_ring_stop(&line); break;
     case CMD_TONE: if (line_power || c->arg == TONE_OFF || c->arg < 0) line_tone_override(&line, c->arg); break;
     case CMD_DIGIT: line_dtmf(&line, (char)c->arg); break;
+    case CMD_ANSWER: line_answer(&line); break;
+    case CMD_HANGUP: line_hangup(&line); break;
+    case CMD_RINGS: line.cfg.modem_rings = c->arg; break;
     case CMD_STATUS: {
         log_item_t it = {.kind = LOG_STATUS};
         it.s.state = line.state;
@@ -85,6 +108,7 @@ static void tick(void *arg)
         out_fr = fr;
     }
     tone_now = line.tone;
+    modem_on = line.state == LS_DATA;
 
     static uint32_t t_lcd;
     if (line.now - t_lcd >= 50) {                   // the display's copy, 20 times a second
@@ -92,6 +116,7 @@ static void tick(void *arg)
         lcd_status_t s;
         memset(&s, 0, sizeof s);                    // the display task compares whole structs
         s.state = line.state;
+        s.baud = modem_baud;
         s.ring_burst = line.ring.burst + 1;
         s.slic_on = slic_on;
         memcpy(s.digits, line.digits, sizeof s.digits);
@@ -108,14 +133,14 @@ static void log_task(void *arg)
         if (xQueueReceive(log_q, &it, portMAX_DELAY) != pdTRUE) continue;
         if (it.kind == LOG_EVENT) {
             line_event_format(&it.e, b, sizeof b);
-            printf("%s\n", b);
+            say("%s\n", b);
         } else {
-            printf("%u.%03u STATUS %s, SHK %s, RM %d, F/R %d, tone %s, digits \"%s\"\n", (unsigned)(it.s.t / 1000),
+            say("%u.%03u STATUS %s, SHK %s, RM %d, F/R %d, tone %s, digits \"%s\"\n", (unsigned)(it.s.t / 1000),
                    (unsigned)(it.s.t % 1000), line_state_name(it.s.state), it.s.shk ? "off-hook" : "on-hook",
                    it.s.rm, it.s.fr, tone_name(it.s.tone), it.s.digits);
         }
         if (log_dropped != dropped) {
-            printf("(log: %u lines dropped)\n", (unsigned)(log_dropped - dropped));
+            say("(log: %u lines dropped)\n", (unsigned)(log_dropped - dropped));
             dropped = log_dropped;
         }
     }
@@ -131,7 +156,7 @@ static void halt(const char *why)
 
 void app_main(void)
 {
-    printf("\nGRIDLINE stage 1 on the %s\n", board.name);
+    printf("\nGRIDLINE stage 2 on the %s\n", board.name);
     printf("SLIC: RM IO%d, F/R IO%d (rest %d), SHK IO%d%s", board.rm, board.fr, CONFIG_GRIDLINE_FR_REST, board.shk,
 #if CONFIG_GRIDLINE_SHK_INVERTED
            " (through an inverting buffer)"
@@ -168,6 +193,9 @@ void app_main(void)
     digit_q = xQueueCreate(16, sizeof(char));
     cmd_q = xQueueCreate(32, sizeof(cmd_t));
     log_q = xQueueCreate(48, sizeof(log_item_t));
+    dte_q = xQueueCreate(16, sizeof(dte_ev_t));
+    to_line = xStreamBufferCreate(4096, 1);         // a frame from gridlink waits here at 30 bytes a second
+    from_line = xStreamBufferCreate(1024, 1);
 
     line_cfg_t cfg;
     line_default_cfg(&cfg);
@@ -186,8 +214,7 @@ void app_main(void)
 
     printf("dial plan:");
     for (const plan_entry_t *e = cfg.plan; e->number; e++)
-        printf(" %s %s (%s);", e->number,
-               e->route == ROUTE_RINGBACK ? "ringback" : e->route == ROUTE_BUSY ? "busy" : "reorder", e->what);
+        printf(" %s %s (%s);", e->number, line_route_name(e->route), e->what);
     printf(" any other number: reorder after a 4 s gap (outside calls: stage 4)\n'help' for commands\n");
     console_start();
 }
