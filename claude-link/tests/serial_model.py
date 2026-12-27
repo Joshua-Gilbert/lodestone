@@ -6,7 +6,7 @@ PiPort      the Pi's end, as pyserial gives it to SerialLink / ModemLink: read()
 Cable       a null-modem cable between them, at the UART's speed.
 ModemCall   the GRiD's internal modem and the Pi's USB modem, through the HT802: Hayes commands on both ends
             (the GRiD's echoes till ATE0), ATDT rings the Pi's modem, which answers by itself (ATS0=1), CONNECT
-            2400 on both; then the bytes at 2400 baud; DTR down on either end hangs up (NO CARRIER, DCD down).
+            2400 (line_baud) on both; then the bytes at that speed; DTR down on either end hangs up (NO CARRIER, DCD down).
 Times are the emulator's microseconds (Machine.us)."""
 import collections, time
 
@@ -169,7 +169,8 @@ class ModemCall:
     the HT802 and Asterisk: `number` reaches the Pi's modem, anything else is BUSY."""
     LINE_BAUD = 2400
 
-    def __init__(s, uart, pi, number='300', ring_us=1.5e6, train_us=2.5e6):
+    def __init__(s, uart, pi, number='300', ring_us=1.5e6, train_us=2.5e6, line_baud=2400):
+        s.LINE_BAUD = line_baud
         s.uart, s.pi, s.number = uart, pi, number
         s.g = Hayes('grid'); s.p = Hayes('pi')
         s.ring_us, s.train_us = ring_us, train_us
@@ -242,8 +243,9 @@ class ModemCall:
                 tc = t_ring + s.train_us
                 s.t_connect = tc; s.t_hangup = None; s.g_tx = s.p_tx = tc
                 s.pi.cd = True                              # (from tc: ModemLink reads CONNECT first)
-                for x in b'\r\nCONNECT 2400\r\n': s.pi.arrive(x, tc)
-                s.uart.to_grid(b'\r\nCONNECT 2400\r\n', tc)
+                said = b'\r\nCONNECT %d\r\n' % s.LINE_BAUD
+                for x in said: s.pi.arrive(x, tc)
+                s.uart.to_grid(said, tc)
             else:
                 out(b'\r\nBUSY\r\n', t + s.ring_us)
             return

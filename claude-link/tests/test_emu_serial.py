@@ -55,6 +55,19 @@ def test_modem_call_and_chat():
     check(h)
 
 
+def test_300_baud_call_and_chat():
+    # GRIDLINE's first modem (Bell 103): the GRiD's end at 300 too, as its modem's speed follows the computer's
+    h = start([reply(('text', 'Hello at 300 baud.'))], 'modem300', '/D:300 /B:300')
+    out = h.serlink_out
+    assert 'Connected: CONNECT 300' in out and 'COM1, 300 baud' in out, out
+    assert h.transport.line_baud == 300
+    t0 = h.m.us
+    assert h.turn('hi', sim_s=120), h.screen()
+    assert 'Hello at 300 baud.' in h.screen(), h.screen()
+    print('    300 baud: a short turn in %.1f s' % ((h.m.us - t0) / 1e6))
+    check(h)
+
+
 def test_big_file_over_the_cable():
     h = start([reply(('tool', 'str_replace_based_edit_tool',
                       {'command': 'create', 'path': 'A:\\BIG.TXT', 'file_text': BIG})),
