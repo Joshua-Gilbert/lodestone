@@ -13,7 +13,7 @@ def log(*a): print(time.strftime('%H:%M:%S'), *a, flush=True)
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='gridvoice', description='Talk to Claude on the telephone, through GRIDLINE.')
-    ap.add_argument('--config'); ap.add_argument('--port', help='GRIDLINE\'s USB port (default /dev/ttyUSB0)')
+    ap.add_argument('--config'); ap.add_argument('--port', help='GRIDLINE\'s USB port (default: found by its USB chip)')
     ap.add_argument('--setup', action='store_true', help='fetch the speech models'); ap.add_argument('--voices', action='store_true')
     ap.add_argument('--brain', choices=['auto', 'api', 'plan'], help='an API key, or Claude Code on your plan')
     ap.add_argument('--model', help='opus, sonnet, haiku or a model id'); ap.add_argument('--speak', help='the voice')

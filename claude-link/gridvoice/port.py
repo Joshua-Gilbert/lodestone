@@ -50,18 +50,36 @@ def to_ulaw(x):
     return (~((v < 0) * 0x80 | e << 4 | (m >> (e + 3)) & 15) & 255).astype(np.uint8).tobytes()
 
 
+CP210X = 0x10C4                 # Silicon Labs: the Audio Kit's USB serial chip
+
+
+def find(ports=None):
+    """GRIDLINE's port, by its USB chip.  Other adapters are never opened: what we'd say isn't meant for them."""
+    if ports is None:
+        from serial.tools import list_ports
+        ports = list(list_ports.comports())
+    mine = sorted(p.device for p in ports if p.vid == CP210X)
+    if len(mine) == 1: return mine[0]
+    others = ', '.join('%s (%s)' % (p.device, p.description) for p in ports if p.vid and p.vid != CP210X) or 'none'
+    if mine: raise OSError('more than one CP210x serial port: %s. Say which with --port or [voice] port' % ', '.join(mine))
+    raise OSError('not on USB (no CP210x serial port). Is the cable in the kit\'s UART socket, not POWER, and is it a data '
+                  'cable? Other serial ports: %s' % others)
+
+
 class Port:
     """on_audio(samples, waiting) every 20 ms of a call and on_event(text), both on the reader's thread."""
     def __init__(s, path, on_audio, on_event, log=print, ser=None):
         s.path, s.on_audio, s.on_event, s.log = path, on_audio, on_event, log
-        s.ser = ser; s.up = False; s.lock = threading.Lock(); s.stop = threading.Event()
+        s.where = path; s.said = None; s.ser = ser; s.up = False; s.lock = threading.Lock(); s.stop = threading.Event()
 
     def _open(s):
         import serial
+        path = find() if s.path == 'auto' else s.path
         p = serial.Serial()
-        p.port, p.baudrate, p.timeout, p.write_timeout = s.path, 115200, 0.02, 5
+        p.port, p.baudrate, p.timeout, p.write_timeout = path, 115200, 0.02, 5
         p.dtr = False; p.rts = False            # (they drive the ESP32's reset)
         p.open()
+        s.where = path; s.said = None
         return p
 
     def write(s, b):
@@ -80,7 +98,7 @@ class Port:
                 if s.ser is None: s.ser = s._open()
                 s._serve()
             except OSError as e:                # (serial's own errors are OSErrors)
-                s.log('GRIDLINE on %s: %s' % (s.path, e))
+                if str(e) != s.said: s.said = str(e); s.log('GRIDLINE: %s' % e)     # (once, not every 3 s)
             if s.up: s.up = False; s.on_event('state gone')
             if not own: return
             try: s.ser and s.ser.close()
@@ -106,5 +124,5 @@ class Port:
             if s.up:
                 if now - pinged > 1: pinged = now; s.send('P'); s.command('status')
             elif now - asked > 2:
-                if asked and not told: told = True; s.log('waiting for GRIDLINE on %s' % s.path)
+                if asked and not told: told = True; s.log('waiting for GRIDLINE on %s' % s.where)
                 asked = now; s.write(b'\rconsole\r\rvoice\r')     # (out of the modem's port, if gridlink had it)

@@ -113,6 +113,17 @@ def test_frames():
     assert P.feed(b'> voice\r\n' + bytes(bad) + port.frame('E', b'state idle')) == [('E', b'state idle')] and P.bad
 
 
+def test_finds_the_box():
+    class P:
+        def __init__(s, device, vid, description=''): s.device, s.vid, s.description = device, vid, description
+    keyspan, pico, box = P('/dev/ttyUSB0', 0x06CD, 'Keyspan USA-19H'), P('/dev/ttyACM0', 0x2E8A, 'Pico'), P('/dev/ttyUSB1', 0x10C4)
+    assert port.find([keyspan, pico, box]) == '/dev/ttyUSB1'
+    for ports, want in (([keyspan, pico], 'Keyspan'), ([], 'none'), ([box, P('/dev/ttyUSB2', 0x10C4)], 'more than one')):
+        try: port.find(ports)
+        except OSError as e: assert want in str(e), e
+        else: assert 0, 'it took one'
+
+
 def test_call_and_answer():
     b = Bench(['what is two and two'], [reply(('text', 'It is four. Anything else? See https://x.org/a **now**.'))])
     b.start(); assert b.box.commands == ['answer'] and b.speak.said == ['Hello, this is Claude.']

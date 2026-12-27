@@ -6,7 +6,7 @@ from gridlink.config import Config as GridConfig, MODELS
 class Config(GridConfig):
     def __init__(s):
         GridConfig.__init__(s)
-        s.voice_port = '/dev/ttyUSB0'; s.brain = 'auto'; s.voice_model = MODELS['sonnet']
+        s.voice_port = 'auto'; s.brain = 'auto'; s.voice_model = MODELS['sonnet']
         s.hear = 'moonshine'; s.speak = 'en_US-ryan-medium'; s.volume = 0.5
         s.models = os.path.expanduser('~/gridlink/voice-models')
         s.callbacks_file = os.path.expanduser('~/gridlink/voice-callbacks.json')
