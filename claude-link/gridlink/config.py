@@ -81,8 +81,8 @@ class Config:
     def apply(s, d):
         b = d.get('bridge', {}); c = d.get('claude', {}); g = d.get('grid', {}); pm = d.get('permissions', {})
         s.bridge = str(b.get('kind', s.bridge)).lower()
-        if s.bridge not in ('pico', 'ar488', 'serial', 'modem'):
-            raise SystemExit('[bridge] kind must be pico, ar488, serial or modem, not %r' % b.get('kind'))
+        if s.bridge not in ('pico', 'ar488', 'serial', 'modem', 'gridline'):
+            raise SystemExit('[bridge] kind must be pico, ar488, serial, modem or gridline, not %r' % b.get('kind'))
         s.baud_set = 'baud' in b
         s.port = b.get('port', s.port)
         s.baud = int_in('[bridge] baud', b.get('baud', s.baud), *BAUDS)

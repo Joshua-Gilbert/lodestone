@@ -1,13 +1,15 @@
-# GRIDLINE: a phone line for the GRiD, stage 1
+# GRIDLINE: a phone line for the GRiD, stage 2
 
 The spec is the project doc "GRIDLINE: an ESP32 phone line for the GRiD's modem, the red 2500, Claude and the cell
 phone". GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ESP32-A1S) with a KS0835F SLIC. The GRiD's
 Option 331 modem and the WE 2500 plug into it as if it were the phone company. Later stages make it the far end of
 the call:
-- a modem at 300, 1200 and 2400 baud for the Claude link, in place of the HT802, Asterisk and the USB modem in
-  `docs/serial-link.md`;
+- a modem at 1200 and 2400 baud too (300 is in, below);
 - outside calls through the cell phone over Bluetooth HFP;
 - Claude's voice.
+
+Stage 2 adds the first modem: 300 baud (Bell 103), in place of the HT802, Asterisk and the USB modem in
+`docs/serial-link.md`. The GRiD dials 300, the box answers, and the bytes go over USB to gridlink on the Pi.
 
 Stage 1 is the exchange alone:
 - dial tone when the phone goes off-hook;
@@ -16,14 +18,14 @@ Stage 1 is the exchange alone:
 - ringing (US cadence) that stops when the phone is picked up;
 - busy and ringback tones.
 
-## Stage 1 dial plan
+## Dial plan
 
-This is the spec's dial plan, as far as stage 1 goes. A full match ends the number at once. Any other number ends
+This is the spec's dial plan so far. A full match ends the number at once. Any other number ends
 after a 4 s gap.
 
-| Number | Stage 1 | Later |
+| Number | Now | Later |
 |---|---|---|
-| 300 | ringback, no answer | the ESP32 answers as the modem (stage 2) |
+| 300 | one ring, then the modem answers | 1200 and 2400 baud |
 | 252 ("CLA") | ringback, no answer | Claude's voice service (stage 5) |
 | 201 | busy | (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
 | 9 + number, or any other | reorder after the gap | an outside call through the cell phone (stage 4) |
@@ -192,13 +194,19 @@ under the address and undefined-behaviour sanitizers:
   - 80 F/R edges per 2 s burst;
   - stopping.
 - **line:** the call state machine, driven by a 1 ms tick with audio through the real DTMF receiver. It covers:
-  - dial tone, then 300 → ringback, 201 → busy, and a vacant number → reorder;
+  - dial tone, then 300 → one ring and the modem, 201 → busy, and a vacant number → reorder;
   - pulse dialing;
   - timeouts and flash;
   - ring trip within and between bursts (RM down in under 500 ms);
   - 30 ms spikes not tripping the ring;
   - no answer, refusal while off-hook, and stop;
   - the GRiD's `ATDT300` and `ATDT201` sequence.
+- **modem:** whole calls against a separately written Bell 103 caller, 1,000 random bytes each way at once: our echo
+  up to 37 dB over the caller, noise, 7 Hz and 1 % off, gaps between bytes; the caller going; nobody there; tones
+  that aren't a 300-baud caller.
+- **hayes:** gridlink's commands, `+++` and its guard, a frame's leftovers after a dropped call.
+
+`claude-link/tests/test_gridline.py` runs gridlink's end against the same `hayes.c`.
 
 ## Console
 
@@ -226,6 +234,11 @@ under the address and undefined-behaviour sanitizers:
 | `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps; 33 by default) |
 | `trim N` | raise dial, ringback, busy and reorder by N dB, 0–9 (9 by default); the milliwatt isn't raised |
 | `busy N` | raise busy and reorder by N dB more, 0–11 (11 by default: as loud as dial tone, so the GRiD's modem hears them) |
+| `modem [N]` | answer 300 after N rings, 0–9 (0: only on `answer`); alone, how the call stands |
+| `answer`, `hangup` | the modem picks up, or hangs up |
+| `say TEXT` | send TEXT and a Return to the caller |
+| `carrier N` | the modem's carrier level, −30 to 0 dBm0 (−6 by default), from the next call |
+| `AT...` | hands the port to a computer as a modem port; `console` brings the console back |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
 | `input 1|2` | codec input: LIN1/RIN1 or LIN2/RIN2 (the LINEIN jack, by default) |
 | `in l|r` | listen to the left or right input channel (`level` shows both) |
@@ -233,6 +246,31 @@ under the address and undefined-behaviour sanitizers:
 | `lcd` | where the display was found |
 | `linepower [force\|auto]` | show, override (bench only) or restore the display-based line-power check |
 | `regs` | codec registers |
+
+## The modem
+
+- **What it is:** Bell 103's answering end. It sends 2225/2025 Hz and listens for 1270/1070 Hz, 300 baud, 8N1. It
+  waits 1.5 s after picking up, sends its carrier, and connects when the caller's mark has held for 200 ms. It gives
+  up after 30 s without a caller's carrier, and ends the call 0.7 s after that carrier goes.
+- **The caller's speed:** the GRiD must place a 300-baud call, so its computer side runs at 300 as well:
+  `SERLINK /D:300 /B:300`. The first 300 is the number, the second the speed.
+- **On the console** (nothing sent it an AT command yet) it answers by itself and shows the call: what it hears
+  while it waits, `MODEM CONNECT 300`, the caller's bytes in hex and text, and why the call ended.
+- **For a computer:** the first line that starts with `AT` makes the USB port a modem port, with nothing on it but
+  the modem's own words. It knows what gridlink sends (`ATZ`, `E`, `V`, `Q`, `&C`, `&D`, `S0`), and `A`, `H`, `O`,
+  `I` and `+++`. A reset makes it the console again.
+- **No carrier-detect wire:** the CP2102's isn't connected, and its DTR and RTS drive the ESP32's reset. So gridlink
+  has its own `gridline` bridge: it keeps both down, takes a call's end from `NO CARRIER`, and hangs up with `+++`,
+  `ATH0`.
+
+On the Pi:
+
+```
+venv/bin/python -m gridlink --bridge gridline --port /dev/ttyUSB0
+```
+
+At 300 baud `CLAUDE.COM` needs the fix that times an answer from the end of the write; older ones lose the link,
+because their first frame takes 5.8 s to send.
 
 ## Bench steps
 
@@ -273,6 +311,19 @@ under the address and undefined-behaviour sanitizers:
    - If the ring trips without anyone lifting the handset, the trip filter needs to be longer: raise
      `GRIDLINE_RINGTRIP_MS` (60 ms by default).
 8. **Timeouts:** leave the handset off: reorder after 30 s, then silence after 60 s more.
+
+### 3. The modem, with the GRiD
+
+1. Barrel jack in, console open, the 2500 hung up. On the GRiD, load SERLINK at 300 baud: `SERLINK /D:300 /B:300`.
+2. The console shows the digits, `NUMBER 300 -> modem`, one ring, `STATE data`, a line or two of `MODEM waiting`,
+   then `MODEM CONNECT 300`. The GRiD prints `Connected: CONNECT 300`.
+3. **If it never connects,** the `MODEM waiting` lines say what the GRiD sends: about 1270 Hz means the carrier is
+   there and only weak (`dBFS` below about −46); about 1200 Hz with a wide spread is a 1200 or 2400 baud modem, so
+   the `/B:300` is missing; nothing near that band means it doesn't hear our carrier (`carrier -3`, and try again).
+4. **Bytes from the GRiD:** run `CLAUDE`. With no gridlink it gets no answer, but its first frame shows on the
+   console as `MODEM heard`, starting `47 01` and with readable text in it.
+5. `SERLINK /U` hangs up: `MODEM call over`, `HOOK on`.
+6. **End to end:** close the console, start gridlink with `--bridge gridline`, dial again, then run `CLAUDE`.
 
 For the tones' spectrum, use the 7L5 with the L3-1, which covers the voice band; the 2755AP starts far above it.
 On VR or TIP–RING, look for each tone's pair at the right levels and nothing else, and look at 1004 Hz for

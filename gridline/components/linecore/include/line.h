@@ -1,5 +1,5 @@
-// line.h -- one subscriber line, stage 1: dial tone, digit collection (DTMF and pulse), the dial plan's answer as
-// ringback, busy or reorder, and ringing the phone with ring trip.
+// line.h -- one subscriber line: dial tone, digit collection (DTMF and pulse), the dial plan's answer as ringback,
+// busy or reorder, a data call answered by the modem, and ringing the phone with ring trip.
 //
 // line_tick() runs once a millisecond with the SLIC's SHK; it owns the hook decoder and the ring cadence, and
 // leaves the SLIC's RM and F/R levels and the tone to send in line_t.rm, .fr and .tone.  DTMF keys come from the
@@ -17,7 +17,8 @@ typedef enum {
     LS_RINGING,         // on-hook, being rung
     LS_DIALTONE,        // off-hook, no digit yet
     LS_DIGITS,          // collecting the number
-    LS_RINGBACK,        // the number rings (stage 1: nobody answers)
+    LS_RINGBACK,        // the number rings
+    LS_DATA,            // the modem has answered: its audio is on the line
     LS_BUSY,
     LS_REORDER,         // a number not in the plan (outside calls come in stage 4)
     LS_ANSWERED,        // picked up while ringing
@@ -25,7 +26,7 @@ typedef enum {
     LS_COUNT
 } line_state_t;
 
-typedef enum { ROUTE_RINGBACK = 1, ROUTE_BUSY, ROUTE_REORDER } route_t;
+typedef enum { ROUTE_RINGBACK = 1, ROUTE_BUSY, ROUTE_REORDER, ROUTE_MODEM } route_t;
 
 typedef struct {
     const char *number;
@@ -48,6 +49,7 @@ typedef enum {
     LE_REFUSED,         // ring asked while off-hook
     LE_TIMEOUT,         // .state: the state that timed out
     LE_STATE,           // .state: entered
+    LE_CALL,            // the modem's number is ringing: .n rings so far (from 1)
     LE_IGNORED,         // .digit, .src: a digit after the number was complete
 } line_ev_type_t;
 
@@ -66,6 +68,7 @@ typedef struct {
 typedef void (*line_emit_fn)(void *ctx, const line_event_t *e);
 
 typedef struct {
+    int modem_rings;                // the modem answers after this many rings (0: never by itself)
     int fr_rest;                    // F/R level at rest (the KS0835F's normal polarity)
     uint16_t ringtrip_ms;           // SHK high this long while ringing: answered
     uint32_t dialtone_ms;           // dial tone with no digit: then reorder
@@ -86,6 +89,8 @@ typedef struct {
     uint32_t trip_since;            // ... since
     char digits[16];
     int ndig;
+    route_t route;                  // what the number got
+    int calls;                      // rings of the modem's number so far
     int tone_override;              // -1: none; else a tone_id_t from the bench
     tone_id_t tone;
     int rm, fr;
@@ -99,6 +104,9 @@ void line_tick(line_t *l, uint32_t now, int shk);
 void line_dtmf(line_t *l, char key);
 int line_ring(line_t *l, int cycles);       // -> 0, or -1 (off-hook or already ringing)
 void line_ring_stop(line_t *l);
+int line_answer(line_t *l);                 // the modem picks up now -> 0, or -1 (its number isn't ringing)
+void line_hangup(line_t *l);                // the modem's end of a data call goes: silence till on-hook
+const char *line_route_name(route_t r);
 void line_tone_override(line_t *l, int tone);   // -1 to give the tone back to the state machine
 const char *line_state_name(line_state_t s);
 int line_event_format(const line_event_t *e, char *buf, size_t n);

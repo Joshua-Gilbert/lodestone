@@ -87,6 +87,9 @@ static void describe(const lcd_status_t *s, char *top, char *bottom)
         strcpy(top, s->state == LS_RINGBACK ? "Ringback" : s->state == LS_BUSY ? "Busy" : "Reorder");
         snprintf(bottom, 17, "%s %s", s->digits, what);
         break;
+    case LS_DATA:
+        if (s->baud) snprintf(top, 17, "Modem %4d baud", s->baud); else strcpy(top, "Modem answering");
+        break;
     case LS_ANSWERED: strcpy(top, "Answered"); break;
     case LS_LOCKOUT: strcpy(top, "Please hang up"); break;
     default: strcpy(top, "?"); break;
@@ -121,7 +124,7 @@ static void lost(void)
 {
     if (++misses >= MISSES_OFF && line_power && !line_power_forced) {
         line_power = 0;
-        printf("line power off (display not answering): ringing and tones blocked\n");
+        say("line power off (display not answering): ringing and tones blocked\n");
     }
 }
 
@@ -131,7 +134,7 @@ static void power_check(int *first)
         if (!line_power) {
             lcd_init();                            // it lost its setup while the rail was down
             *first = 1;
-            printf("line power on (display at 0x%02X answering)\n", addr);
+            say("line power on (display at 0x%02X answering)\n", addr);
         }
         misses = 0;
         line_power = 1;
@@ -140,7 +143,7 @@ static void power_check(int *first)
         *first = 1;
         misses = 0;
         line_power = 1;
-        printf("display found at 0x%02X: line power on\n", addr);
+        say("display found at 0x%02X: line power on\n", addr);
     } else {
         lost();
     }

@@ -9,6 +9,7 @@ int main(int argc, char **argv)
 {
     struct { const char *name; void (*fn)(void); } suites[] = {
         {"tones", test_tones}, {"dtmf", test_dtmf}, {"hook", test_hook}, {"ring", test_ring}, {"line", test_line},
+        {"modem", test_modem}, {"hayes", test_hayes},
     };
     for (unsigned i = 0; i < sizeof suites / sizeof suites[0]; i++) {
         if (argc > 1 && strcmp(argv[1], suites[i].name)) continue;

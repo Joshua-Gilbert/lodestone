@@ -1,16 +1,21 @@
-// console.c -- bench commands on the USB serial console (115200 8N1).  Typed characters are echoed; Return runs
-// the line.  'help' lists the commands.
+// console.c -- the USB serial port (115200 8N1).  At a terminal it is the bench console: typed characters are echoed,
+// Return runs the line, 'help' lists the commands.  A line that starts with AT turns it into the modem's port
+// (hayes.c) for gridlink; 'console' turns it back.
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "driver/uart.h"
 #include "driver/uart_vfs.h"
 #include "board.h"
 #include "es8388.h"
+#include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gridline.h"
+#include "hayes.h"
 #include "lcd.h"
 #include "tonegen.h"
 
@@ -25,6 +30,11 @@ static const char *HELP =
     "  vol N             codec output volume 0-33 (30 = 0 dB, 1.5 dB steps)\n"
     "  trim N            raise dial/ringback/busy/reorder by N dB, 0-9 (the milliwatt stays at 0 dBm0)\n"
     "  busy N            raise busy and reorder by N dB more, 0-11 (11: as loud as dial tone)\n"
+    "  modem [N]         answer 300 after N rings, 0-9 (0: only 'answer'); alone: how the call stands\n"
+    "  answer, hangup    the modem picks up, or hangs up\n"
+    "  say TEXT          send TEXT and a Return to the caller\n"
+    "  carrier N         the modem's carrier level, -30 to 0 dBm0, from the next call\n"
+    "  AT...             a computer's modem port from here on; 'console' brings this back\n"
     "  gain N            codec line-in gain 0-8 (3 dB steps)\n"
     "  input 1|2         codec input: 1 = LIN1/RIN1, 2 = LIN2/RIN2 (default)\n"
     "  in l|r            listen to the left or right input channel\n"
@@ -89,6 +99,26 @@ static void run(char *line)
             busy_boost = t < 0 ? 0 : t > 11 ? 11 : t;
         }
         printf("busy and reorder +%d dB (0-11)\n", busy_boost);
+    } else if (!strcmp(cmd, "modem")) {
+        if (arg) send(CMD_RINGS, atoi(arg) < 0 ? 0 : atoi(arg) > 9 ? 9 : atoi(arg));
+        if (!modem_on) printf("no data call\n");
+        else if (!modem_baud) printf("answering: no carrier from the caller yet\n");
+        else printf("connected at %d\n", modem_baud);
+    } else if (!strcmp(cmd, "answer")) {
+        send(CMD_ANSWER, 0);
+    } else if (!strcmp(cmd, "hangup")) {
+        send(CMD_HANGUP, 0);
+    } else if (!strcmp(cmd, "say")) {
+        char *rest = strtok(NULL, "");
+        if (!modem_baud) printf("nobody connected\n");
+        else {
+            if (arg) xStreamBufferSend(to_line, arg, strlen(arg), 0);
+            if (rest) { xStreamBufferSend(to_line, " ", 1, 0); xStreamBufferSend(to_line, rest, strlen(rest), 0); }
+            xStreamBufferSend(to_line, "\r\n", 2, 0);
+        }
+    } else if (!strcmp(cmd, "carrier")) {
+        if (arg) modem_dbm0 = atoi(arg) > 0 ? 0 : atoi(arg) < -30 ? -30 : atoi(arg);
+        printf("modem carrier %d dBm0\n", modem_dbm0);
     } else if (!strcmp(cmd, "gain")) {
         if (!arg) printf("gain 0-8\n");
         else printf("gain %d: %s\n", atoi(arg), es8388_set_in_gain(atoi(arg)) == ESP_OK ? "ok" : "codec didn't answer");
@@ -127,27 +157,140 @@ static void run(char *line)
     }
 }
 
-static void console_task(void *arg)
+// ---- the port: the bench console, or the modem's port for a computer -----------------------------------------
+
+#define PORT CONFIG_ESP_CONSOLE_UART_NUM
+
+static hayes_t hayes;
+static char con[96];                    // the console line being typed
+static int con_n;
+static uint8_t shown[48];               // a call's bytes, waiting to be shown on the console
+static int shown_n;
+
+static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static void on_hayes(void *ctx, const hayes_act_t *a)
 {
-    char buf[96];
-    int n = 0;
+    switch (a->type) {
+    case HA_OUT: uart_write_bytes(PORT, a->data, (size_t)a->n); break;
+    case HA_LINE: xStreamBufferSend(to_line, a->data, (size_t)a->n, 0); break;
+    case HA_ANSWER: send(CMD_ANSWER, 0); break;
+    case HA_HANGUP: send(CMD_HANGUP, 0); break;
+    case HA_S0: send(CMD_RINGS, a->n); break;
+    case HA_CONSOLE:
+        port_quiet = 0;
+        esp_log_level_set("*", ESP_LOG_INFO);
+        esp_log_level_set("i2s_common", ESP_LOG_WARN);
+        printf("\nthe console again\n> ");
+        fflush(stdout);
+        break;
+    }
+}
+
+// An AT command: from here on the port is the modem's, with none of the console's own words on it.
+static void to_computer(const char *line)
+{
+    fflush(stdout);
+    port_quiet = 1;
+    esp_log_level_set("*", ESP_LOG_NONE);
+    int baud = modem_baud;
+    hayes_init(&hayes, on_hayes, NULL);
+    hayes.call = baud != 0;
+    hayes.echo = 0;                     // (the console echoed this line already)
+    hayes_input(&hayes, now_ms(), (const uint8_t *)line, (int)strlen(line));
+    hayes.echo = 1;
+    hayes_input(&hayes, now_ms(), (const uint8_t *)"\r", 1);
+}
+
+static void console_char(int c)
+{
+    if (c == '\r' || c == '\n') {
+        printf("\n");
+        con[con_n] = 0;
+        con_n = 0;
+        if (!strncasecmp(con, "at", 2)) { to_computer(con); return; }
+        run(con);
+        printf("> ");
+    } else if ((c == 8 || c == 127) && con_n > 0) {
+        con_n--;
+        printf("\b \b");
+    } else if (c >= ' ' && con_n < (int)sizeof con - 1) {
+        con[con_n++] = (char)c;
+        putchar(c);
+    }
+}
+
+static void show(void)
+{
+    if (!shown_n) return;
+    printf("MODEM heard %2d:", shown_n);
+    for (int k = 0; k < shown_n; k++) printf(" %02X", shown[k]);
+    printf("  |");
+    for (int k = 0; k < shown_n; k++) putchar(shown[k] >= ' ' && shown[k] < 127 ? shown[k] : '.');
+    printf("|\n");
+    shown_n = 0;
+}
+
+static void from_call(void)
+{
+    static uint32_t t_last;
+    uint8_t b[16];
+    size_t n;
+    while ((n = xStreamBufferReceive(from_line, b, sizeof b, 0)) > 0) {
+        if (port_quiet) {
+            if (hayes.online) uart_write_bytes(PORT, b, n);
+            continue;
+        }
+        t_last = now_ms();
+        for (size_t k = 0; k < n; k++) {
+            shown[shown_n++] = b[k];
+            if (shown_n == 16) show();
+        }
+    }
+    if (!port_quiet && shown_n && now_ms() - t_last > 300) show();
+}
+
+static void call_event(const dte_ev_t *d)
+{
+    if (port_quiet) {
+        switch (d->type) {
+        case DE_RING: hayes_ring(&hayes); break;
+        case DE_CONNECT: hayes_connect(&hayes, now_ms(), d->n); break;
+        case DE_END: hayes_no_carrier(&hayes); break;
+        case DE_HEARD: break;
+        }
+        return;
+    }
+    switch (d->type) {
+    case DE_RING: break;                                    // (the line's log says it)
+    case DE_CONNECT: printf("MODEM CONNECT %d (%.0f Hz at %.1f dBFS)\n", d->n, d->hz, d->dbfs); break;
+    case DE_HEARD:
+        printf("MODEM waiting for 1270 Hz: hears %.0f Hz +-%.0f at %.1f dBFS\n", d->hz, d->spread, d->dbfs);
+        break;
+    case DE_END: show(); printf("MODEM call over: %s\n", d->why); break;
+    }
+}
+
+static void port_task(void *arg)
+{
+    uint8_t b[128];
+    dte_ev_t d;
+    hayes_init(&hayes, on_hayes, NULL);
     printf("> ");
     fflush(stdout);
     for (;;) {
-        int c = fgetc(stdin);
-        if (c == EOF) { vTaskDelay(pdMS_TO_TICKS(10)); continue; }
-        if (c == '\r' || c == '\n') {
-            printf("\n");
-            buf[n] = 0;
-            run(buf);
-            n = 0;
-            printf("> ");
-        } else if ((c == 8 || c == 127) && n > 0) {
-            n--;
-            printf("\b \b");
-        } else if (c >= ' ' && n < (int)sizeof buf - 1) {
-            buf[n++] = (char)c;
-            putchar(c);
+        size_t have = 0;
+        uart_get_buffered_data_len(PORT, &have);
+        int n = uart_read_bytes(PORT, b, have > sizeof b ? sizeof b : have ? have : 1, pdMS_TO_TICKS(10));
+        for (int k = 0; k < n; k++) {
+            if (port_quiet) { hayes_input(&hayes, now_ms(), b + k, n - k); break; }
+            console_char(b[k]);
+        }
+        if (port_quiet) hayes_tick(&hayes, now_ms());
+        from_call();                                        // the bytes first, then what ended the call
+        while (xQueueReceive(dte_q, &d, 0) == pdTRUE) {
+            from_call();
+            call_event(&d);
         }
         fflush(stdout);
     }
@@ -155,10 +298,8 @@ static void console_task(void *arg)
 
 void console_start(void)
 {
-    setvbuf(stdin, NULL, _IONBF, 0);
-    uart_driver_install(CONFIG_ESP_CONSOLE_UART_NUM, 256, 0, 0, NULL, 0);
-    uart_vfs_dev_use_driver(CONFIG_ESP_CONSOLE_UART_NUM);       // blocking reads on stdin
-    uart_vfs_dev_port_set_rx_line_endings(CONFIG_ESP_CONSOLE_UART_NUM, ESP_LINE_ENDINGS_CR);
-    uart_vfs_dev_port_set_tx_line_endings(CONFIG_ESP_CONSOLE_UART_NUM, ESP_LINE_ENDINGS_CRLF);
-    xTaskCreate(console_task, "console", 4096, NULL, 3, NULL);
+    uart_driver_install(PORT, 4096, 0, 0, NULL, 0);
+    uart_vfs_dev_use_driver(PORT);
+    uart_vfs_dev_port_set_tx_line_endings(PORT, ESP_LINE_ENDINGS_CRLF);     // (stdout's only: the modem's bytes go raw)
+    xTaskCreate(port_task, "port", 5120, NULL, 5, NULL);
 }

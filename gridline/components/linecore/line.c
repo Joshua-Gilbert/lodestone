@@ -3,25 +3,30 @@
 #include <stdio.h>
 #include <string.h>
 
-// The spec's dial plan as far as stage 1 goes: 300 (the modem, stage 2) and 252 (Claude, stage 5) ring with nobody
-// to answer yet.  201, the line's own number in docs/serial-link.md, is busy, as calling yourself is: it gives the
+// The spec's dial plan so far: 300 is the modem, and 252 (Claude, stage 5) rings with nobody to answer yet.  201, the line's own number in docs/serial-link.md, is busy, as calling yourself is: it gives the
 // GRiD's X4 a busy tone to find.  Any other number ends after a short gap and will go out through the cell phone
 // (stage 4); for now it gets reorder.
 const plan_entry_t line_default_plan[] = {
-    {"300", ROUTE_RINGBACK, "modem (stage 2)"},
+    {"300", ROUTE_MODEM, "modem"},
     {"252", ROUTE_RINGBACK, "Claude voice (stage 5)"},
     {"201", ROUTE_BUSY, "this line"},
     {NULL, 0, NULL},
 };
 
 static const char *const state_names[LS_COUNT] = {
-    "idle", "ringing", "dialtone", "digits", "ringback", "busy", "reorder", "answered", "lockout",
+    "idle", "ringing", "dialtone", "digits", "ringback", "data", "busy", "reorder", "answered", "lockout",
 };
 
 const char *line_state_name(line_state_t s) { return (unsigned)s < LS_COUNT ? state_names[s] : "?"; }
 
+const char *line_route_name(route_t r)
+{
+    return r == ROUTE_RINGBACK ? "ringback" : r == ROUTE_BUSY ? "busy" : r == ROUTE_MODEM ? "modem" : "reorder";
+}
+
 void line_default_cfg(line_cfg_t *c)
 {
+    c->modem_rings = 1;
     c->fr_rest = 0;
     c->ringtrip_ms = 60;
     c->dialtone_ms = 30000;
@@ -111,7 +116,9 @@ static void route(line_t *l)
     e.what = what;
     snprintf(e.number, sizeof e.number, "%s", l->digits);
     emit(l, &e);
-    enter(l, r == ROUTE_RINGBACK ? LS_RINGBACK : r == ROUTE_BUSY ? LS_BUSY : LS_REORDER);
+    l->route = r;
+    l->calls = 0;
+    enter(l, r == ROUTE_RINGBACK || r == ROUTE_MODEM ? LS_RINGBACK : r == ROUTE_BUSY ? LS_BUSY : LS_REORDER);
 }
 
 static void digit(line_t *l, char d, char src)
@@ -158,6 +165,18 @@ void line_ring_stop(line_t *l)
     l->rm = l->ring.rm;
     l->fr = l->ring.fr;
     enter(l, LS_IDLE);
+}
+
+int line_answer(line_t *l)
+{
+    if (l->state != LS_RINGBACK || l->route != ROUTE_MODEM) return -1;
+    enter(l, LS_DATA);
+    return 0;
+}
+
+void line_hangup(line_t *l)
+{
+    if (l->state == LS_DATA) enter(l, LS_LOCKOUT);
 }
 
 void line_tone_override(line_t *l, int tone)
@@ -263,6 +282,16 @@ void line_tick(line_t *l, uint32_t now, int shk)
         if (l->cfg.interdigit_ms && now - l->t_digit >= l->cfg.interdigit_ms) route(l);
         break;
     case LS_RINGBACK:
+        if (l->route == ROUTE_MODEM) {                  // a ring is 2 s of ringback and 4 s of silence
+            if (in_state >= (uint32_t)l->calls * 6000) {
+                e.type = LE_CALL;
+                e.n = ++l->calls;
+                emit(l, &e);
+            }
+            int want = l->cfg.modem_rings;
+            if (want > 0 && in_state >= (uint32_t)(want - 1) * 6000 + 2000) { line_answer(l); break; }
+        }
+        // fall through
     case LS_BUSY:
     case LS_REORDER:
         if (l->cfg.tone_ms && in_state >= l->cfg.tone_ms) timeout(l, LS_LOCKOUT);
@@ -285,9 +314,10 @@ int line_event_format(const line_event_t *e, char *buf, size_t n)
         return snprintf(buf, n, "%u.%03u DIGIT %c (%s) ignored", s, ms, e->digit, e->src == 'P' ? "pulse" : "DTMF");
     case LE_BADPULSE: return snprintf(buf, n, "%u.%03u PULSE %d pulses: not a digit", s, ms, e->n);
     case LE_ROUTE: {
-        const char *r = e->route == ROUTE_RINGBACK ? "ringback" : e->route == ROUTE_BUSY ? "busy" : "reorder";
-        return snprintf(buf, n, "%u.%03u NUMBER %s -> %s (%s)", s, ms, e->number, r, e->what ? e->what : "");
+        return snprintf(buf, n, "%u.%03u NUMBER %s -> %s (%s)", s, ms, e->number, line_route_name(e->route),
+                        e->what ? e->what : "");
     }
+    case LE_CALL: return snprintf(buf, n, "%u.%03u MODEM its number is ringing (%d)", s, ms, e->n);
     case LE_RING: return snprintf(buf, n, "%u.%03u RING burst %d", s, ms, e->n);
     case LE_RING_TRIP: return snprintf(buf, n, "%u.%03u RING answered: stopped %u ms after SHK", s, ms, (unsigned)e->ms);
     case LE_NO_ANSWER: return snprintf(buf, n, "%u.%03u RING no answer", s, ms);
