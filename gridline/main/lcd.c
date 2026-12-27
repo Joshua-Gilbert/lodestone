@@ -90,6 +90,7 @@ static void describe(const lcd_status_t *s, char *top, char *bottom)
     case LS_DATA:
         if (s->baud) snprintf(top, 17, "Modem %4d baud", s->baud); else strcpy(top, "Modem answering");
         break;
+    case LS_VOICE: strcpy(top, "Claude"); break;
     case LS_ANSWERED: strcpy(top, "Answered"); break;
     case LS_LOCKOUT: strcpy(top, "Please hang up"); break;
     default: strcpy(top, "?"); break;

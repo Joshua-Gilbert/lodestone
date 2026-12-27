@@ -19,6 +19,7 @@
 QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 StreamBufferHandle_t to_line, from_line;
 volatile int modem_on, modem_baud, modem_snr, modem_us, port_quiet;
+volatile int voice_port, voice_on, voice_flush, voice_erle;
 volatile int modem_how = MA_AUTO;
 volatile int modem_dbm0 = CONFIG_GRIDLINE_MODEM_DBM0;
 volatile int tone_now = TONE_OFF;
@@ -59,7 +60,10 @@ static void on_event(void *ctx, const line_event_t *e)
     log_item_t it = {.kind = LOG_EVENT};
     it.e = *e;
     post(&it);
-    if (e->type == LE_CALL) {
+    if (voice_port) {
+        dte_ev_t d = {.type = DE_LINE, .e = *e};
+        xQueueSend(dte_q, &d, 0);
+    } else if (e->type == LE_CALL && e->route == ROUTE_MODEM) {
         dte_ev_t d = {.type = DE_RING, .n = e->n};
         xQueueSend(dte_q, &d, 0);
     }
@@ -72,6 +76,8 @@ static void handle(const cmd_t *c)
     case CMD_STOP: line_ring_stop(&line); break;
     case CMD_TONE: if (line_power || c->arg == TONE_OFF || c->arg < 0) line_tone_override(&line, c->arg); break;
     case CMD_DIGIT: line_dtmf(&line, (char)c->arg); break;
+    case CMD_VOICE_ANSWER: line_voice_answer(&line); break;
+    case CMD_VOICE_RING: if (line_power && slic_on) line_voice_ring(&line, c->arg); else on_event(NULL, &(line_event_t){.type = LE_REFUSED, .t = line.now}); break;
     case CMD_ANSWER: line_answer(&line); break;
     case CMD_HANGUP: line_hangup(&line); break;
     case CMD_RINGS: line.cfg.modem_rings = c->arg; break;
@@ -109,6 +115,7 @@ static void tick(void *arg)
     }
     tone_now = line.tone;
     modem_on = line.state == LS_DATA;
+    voice_on = line.state == LS_VOICE;
 
     static uint32_t t_lcd;
     if (line.now - t_lcd >= 50) {                   // the display's copy, 20 times a second
@@ -193,7 +200,7 @@ void app_main(void)
     digit_q = xQueueCreate(16, sizeof(char));
     cmd_q = xQueueCreate(32, sizeof(cmd_t));
     log_q = xQueueCreate(48, sizeof(log_item_t));
-    dte_q = xQueueCreate(16, sizeof(dte_ev_t));
+    dte_q = xQueueCreate(24, sizeof(dte_ev_t));
     to_line = xStreamBufferCreate(4096, 1);         // a frame from gridlink waits here at 30 bytes a second
     from_line = xStreamBufferCreate(1024, 1);
 

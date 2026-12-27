@@ -172,10 +172,32 @@ void test_line(void)
     STATE_IS(&s, LS_DATA);
     on_hook(&s);
     off_hook(&s);
-    press(&s, "252", 100, 100);                             // Claude's number still just rings
+    press(&s, "252", 100, 100);                             // Claude's number rings till a computer answers
     CHECK(line_answer(&s.l) == -1, "the modem answered 252");
     run(&s, 20000);
     STATE_IS(&s, LS_RINGBACK);
+    CHECK(line_voice_answer(&s.l) == 0, "the computer couldn't answer 252");
+    STATE_IS(&s, LS_VOICE);
+    CHECK(s.l.tone == TONE_OFF, "tone %s", tone_name(s.l.tone));
+    press(&s, "3", 100, 100);
+    STATE_IS(&s, LS_VOICE);
+    line_hangup(&s.l);
+    STATE_IS(&s, LS_LOCKOUT);
+    CHECK(line_voice_ring(&s.l, 3) == -1, "it rang a phone off the hook");
+    on_hook(&s);
+    CHECK(line_voice_ring(&s.l, 3) == 0, "the computer couldn't ring");
+    run(&s, 1000);
+    s.shk = 1;
+    run(&s, 200);
+    STATE_IS(&s, LS_VOICE);
+    on_hook(&s);
+    STATE_IS(&s, LS_IDLE);
+    CHECK(line_ring(&s.l, 3) == 0, "ring");
+    run(&s, 1000);
+    s.shk = 1;
+    run(&s, 200);
+    STATE_IS(&s, LS_ANSWERED);                              // (anybody else's ring is still just answered)
+    on_hook(&s);
 
     g_test = "line DTMF 201 busy";
     sim_init(&s, NULL);

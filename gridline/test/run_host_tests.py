@@ -2,7 +2,7 @@
 """GRIDLINE's host tests: builds the line core (components/linecore: tones, DTMF, hook, ring, the call state
 machine) with the host's C compiler, with the sanitizers, and runs test/host against it.
 
-usage: run_host_tests.py [suite]      (tones, dtmf, hook, ring, line, modem, v22 or hayes; all by default)
+usage: run_host_tests.py [suite]      (tones, dtmf, hook, ring, line, modem, v22, voice or hayes; all by default)
 """
 import os
 import shutil

@@ -5,7 +5,8 @@ phone". GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ES
 Option 331 modem and the WE 2500 plug into it as if it were the phone company. Later stages make it the far end of
 the call:
 - outside calls through the cell phone over Bluetooth HFP;
-- Claude's voice.
+
+Claude's voice (stage 5) is in: dial 252 while `gridvoice` runs on the Pi (`claude-link/README.md`).
 
 Stage 2 adds the modem, at 2400, 1200 or 300 baud, in place of the HT802, Asterisk and the USB modem in
 `docs/serial-link.md`. The GRiD dials 300, the box answers, and the bytes go over USB to gridlink on the Pi.
@@ -25,7 +26,7 @@ after a 4 s gap.
 | Number | Now | Later |
 |---|---|---|
 | 300 | one ring, then the modem answers | |
-| 252 ("CLA") | ringback, no answer | Claude's voice service (stage 5) |
+| 252 ("CLA") | Claude, when `gridvoice` has the USB port; else ringback | |
 | 201 | busy | (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
 | 9 + number, or any other | reorder after the gap | an outside call through the cell phone (stage 4) |
 
@@ -206,6 +207,7 @@ under the address and undefined-behaviour sanitizers:
   that aren't a 300-baud caller.
 - **v22:** calls at 2400 and 1200 with the caller's end made from the same `v22.c`: echo, noise, a second path, a
   retrain from the caller, a jump in its phase and timing, the caller going, nobody there, and our signal's level.
+- **voice:** the voice link's frames, and the echo canceller: late, coloured echoes, with and without somebody talking.
 - **hayes:** gridlink's commands, `+++` and its guard, a frame's leftovers after a dropped call.
 
 `test/cross_spandsp.py` places 1200 and 2400 calls from spandsp's V.22bis modem, written by other people.
@@ -242,6 +244,7 @@ under the address and undefined-behaviour sanitizers:
 | `say TEXT` | send TEXT and a Return to the caller |
 | `answertone NAME` | how the next call is answered: `auto` (the default: 2400, 1200 or 300, whichever the caller speaks); or for 300 alone `bell` (2225 Hz at once), `v25` (2100 Hz first), `v21` (2100 Hz, then V.21's carrier), or `probe` (each in turn, reporting what the caller sends; never connects) |
 | `carrier N` | the modem's carrier level, −30 to 0 dBm0 (−6 by default), from the next call |
+| `voice` | the voice link for gridvoice, from here on; the console comes back 3 s after it goes |
 | `AT...` | hands the port to a computer as a modem port; `console` brings the console back |
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
 | `input 1|2` | codec input: LIN1/RIN1 or LIN2/RIN2 (the LINEIN jack, by default) |
@@ -282,6 +285,16 @@ venv/bin/python -m gridlink --bridge gridline --port /dev/ttyUSB0
 
 At 300 baud `CLAUDE.COM` needs the fix that times an answer from the end of the write; older ones lose the link,
 because their first frame takes 5.8 s to send.
+
+## Claude's voice
+
+`gridvoice` types `voice` at the console; from then on the port carries frames (`linecore/include/vlink.h`): u-law at
+8 kHz each way, the line's events, and `answer`, `ring` and `hangup`. 115200 baud is enough: a call takes about 8.4 KB/s
+of its 11.5.
+
+The box takes Claude's own voice out of what the line sends back (`linecore/aec.c`), so it can be interrupted without
+hearing itself. The filter learns the line in the first second or two of the first call after power-up, and nothing gets
+through while Claude speaks till then. The chip runs at 240 MHz for this.
 
 ## Bench steps
 
