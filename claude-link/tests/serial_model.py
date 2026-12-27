@@ -162,6 +162,7 @@ class Hayes:
     """One end's command interpreter."""
     def __init__(s, name):
         s.name = name; s.echo = True; s.line = b''; s.s0 = 0; s.cmds = []
+        s.busy = 0.0                                      # deaf till its result has gone out
 
 
 class ModemCall:
@@ -175,7 +176,7 @@ class ModemCall:
         s.g = Hayes('grid'); s.p = Hayes('pi')
         s.ring_us, s.train_us = ring_us, train_us
         s.t_connect = None; s.t_hangup = None
-        s.calls = 0; s.hangups = 0; s.dialed = []
+        s.calls = 0; s.hangups = 0; s.dialed = []; s.missed = 0
         uart.peer = s
         pi.on_write = s.from_pi; pi.on_dtr = s.pi_dtr
         pi.cd = False
@@ -226,6 +227,8 @@ class ModemCall:
 
     # Hayes commands
     def _cmd_char(s, h, b, t, out):
+        if h is s.g and t - ctime(s.uart.baud()) < h.busy - 1:   # (it began while the modem was still sending)
+            s.missed += 1; return
         if h.echo: out(bytes([b]), t)
         if b != 13:
             h.line += bytes([b]); return
@@ -257,3 +260,4 @@ class ModemCall:
                 except ValueError: pass
             if part.startswith(b'Z'): h.echo = True
         out(b'\r\nOK\r\n', t + 20000)
+        if h is s.g: h.busy = s.uart.rxq[-1][0]

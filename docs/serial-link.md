@@ -102,6 +102,8 @@ stay GPIB.
 - **Dialing (`/D:`), at install:**
   - It sends `AT` (once more if there's no answer), `ATE0V1Q0X4` and `AT&C1&D2`. Some modems ERROR on the
     `&C1&D2` line, and either answer is fine.
+  - Before each command it waits about 0.2 s. A result is read up to its CR, and at 300 baud the LF after it takes
+    33 ms more; the modem misses what is sent to it meanwhile.
   - Then it sends `ATDT` and the number, and waits up to a minute.
   - Echoed lines and `RING` are skipped. `CONNECT` succeeds. `NO CARRIER`, `NO DIALTONE`, `NO ANSWER`, `BUSY` and
     `ERROR` fail.

@@ -61,6 +61,7 @@ def test_300_baud_call_and_chat():
     out = h.serlink_out
     assert 'Connected: CONNECT 300' in out and 'COM1, 300 baud' in out, out
     assert h.transport.line_baud == 300
+    assert h.line.g.cmds == ['AT', 'ATE0V1Q0X4', 'AT&C1&D2', 'ATDT300'] and not h.line.missed, h.line.g.cmds
     t0 = h.m.us
     assert h.turn('hi', sim_s=120), h.screen()
     assert 'Hello at 300 baud.' in h.screen(), h.screen()
