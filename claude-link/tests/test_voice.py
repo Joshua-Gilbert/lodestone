@@ -3,7 +3,9 @@ the ESP32 does; hearing, speaking and Claude are scripted.  python3 tests/test_v
 import os, sys, tempfile, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
-from gridvoice import brain, call, port
+import json, subprocess
+from gridlink import mcp
+from gridvoice import brain, call, desk, phone_mcp, port
 from gridvoice.config import Config
 from fake_anthropic import FakeAnthropic, reply
 
@@ -82,12 +84,13 @@ class Speak:
 class Bench:
     def __init__(s, lines, script, **kw):
         s.dir = tempfile.TemporaryDirectory(); cfg = s.cfg = Config()
-        cfg.callbacks_file = s.dir.name + '/cb.json'; cfg.api_key = 'k'; cfg.brain = 'api'; cfg.user = 'Sam'
+        cfg.desk_file = s.dir.name + '/phone.json'; cfg.api_key = 'k'; cfg.brain = 'api'; cfg.user = 'Sam'
         cfg.term_socket = s.dir.name + '/none.sock'
         for k, v in kw.items(): setattr(cfg, k, v)
         s.api = FakeAnthropic(script); s.logs = []; s.box = Box(); s.speak = Speak()
         s.port = port.Port('box', None, None, s.log, ser=s.box)
-        s.phone = call.Phone(cfg, s.port, Hear(*lines), s.speak, Vad(), s.log, lambda c, l: brain.ApiBrain(c, s.api))
+        s.desk = desk.Desk(cfg.desk_file, lambda a, c: ('', True), s.log); s.desk.rules.update(quiet_from='00:00', quiet_to='00:00')
+        s.phone = call.Phone(cfg, s.port, Hear(*lines), s.speak, Vad(), s.desk, s.log, lambda c, d, l: brain.ApiBrain(c, d, s.api))
         threading.Thread(target=s.port.run, daemon=True).start(); threading.Thread(target=s.phone.run, daemon=True).start()
         s.until(lambda: s.box.voice)
 
@@ -167,24 +170,135 @@ def test_measure():
 
 
 def test_callback_and_goodbye():
-    b = Bench(['call me when it is done', 'thanks bye'], [
-        reply(('text', 'I will. Goodbye. <callback minutes="0.01">say the oven is done</callback><hangup/>')),
+    b = Bench(['call me when it is done', 'yes', 'thanks bye'], [
+        reply(('text', 'In a minute, to say the oven is done?')),
+        reply(('tool', 'phone_call', {'message': 'say the oven is done', 'in_minutes': 0.01})), reply(('text', 'I will. Goodbye. <hangup/>')),
         reply(('text', "It's Claude. The oven is done.")), reply(('text', 'Bye. <hangup/>'))])
-    b.box.lifts = True; b.start(); b.talk(); b.until(lambda: 'hangup' in b.box.commands)
-    assert not any('callback' in t for t in b.speak.said), b.speak.said
+    b.box.lifts = True; b.start(); b.talk(); b.until(lambda: b.api.calls == 1); b.quiet(); b.talk()
+    b.until(lambda: 'hangup' in b.box.commands)
     b.box.hang_up(); b.until(lambda: 'ring 5' in b.box.commands, 20)
-    assert 'say the oven is done' in b.api.requests[1]['messages'][0]['content']
-    b.until(lambda: b.box.state == 'voice'); b.quiet(); assert b.speak.said.count('Hello, this is Claude.') == 1
-    b.talk(); b.until(lambda: b.box.commands.count('hangup') == 2); assert not b.phone.callbacks.list
+    asked = b.api.requests[3]['messages'][0]['content']; assert 'say the oven is done' in asked and 'They asked for this call' in asked, asked
+    b.until(lambda: b.box.state == 'voice'); n = len(b.box.played); time.sleep(1)
+    assert not any(x != 255 for x in b.box.played[n:]), 'it spoke before the handset was up'
+    b.until(lambda: any(x != 255 for x in b.box.played[n:])); b.quiet(); assert b.speak.said.count('Hello, this is Claude.') == 1
+    b.talk(); b.until(lambda: b.box.commands.count('hangup') == 2); assert not b.desk.calls and not b.desk.missed
     b.close()
 
 
-def test_callback_unanswered():
-    b = Bench([], [reply(('text', "It's Claude."))])
-    b.box.lifts = False; b.phone.callbacks.add(0, 'x'); b.phone.callbacks.list[0]['at'] = 0; b.phone.state = 'idle'
-    b.until(lambda: any('no answer' in l for l in b.logs)); b.until(lambda: b.phone.callbacks.list)
-    assert b.phone.callbacks.list[0]['tries'] == 1 and call.Callbacks(b.cfg.callbacks_file).list == b.phone.callbacks.list
-    b.close()
+def test_hello_is_not_a_question():
+    b = Bench(['who is this'], [reply(('text', "It's Claude, about the oven."))])
+    b.box.lifts = True; b.phone.state = 'idle'; b.desk.add('the oven')
+    b.until(lambda: b.box.state == 'voice'); b.talk(0.4); b.until(lambda: any(x != 255 for x in b.box.played)); b.quiet()
+    assert b.api.calls == 1 and not any('heard' in l for l in b.logs), b.logs; b.close()
+
+
+def test_unanswered_then_told():
+    b = Bench([], [reply(('text', "It's Claude. The rail fell."))] * 3 + [reply(('text', 'I rang about the rail.'))])
+    was = desk.AGAIN; desk.AGAIN = 0
+    try:
+        b.phone.state = 'idle'; b.desk.add('the rail fell', urgent=True, why='alarm'); b.until(lambda: 'missed' in b.box.commands, 20)
+    finally: desk.AGAIN = was
+    assert b.box.commands.count('ring 5') == 3 and 'An alarm they set went off' in b.api.requests[0]['messages'][0]['content']
+    assert "didn't answer 2 earlier tries" in b.api.requests[2]['messages'][0]['content']
+    assert desk.Desk(b.cfg.desk_file, None).missed[0]['opening'] == "It's Claude. The rail fell."
+    b.start(); b.until(lambda: 'I rang about the rail.' in b.speak.said); assert not b.desk.missed
+    assert 'The rail fell.' in b.api.requests[3]['messages'][-1]['content']; b.close()
+
+
+def test_claude_away_the_message_still_rings():
+    b = Bench([], []); b.api.messages.stream = lambda **k: 1 / 0; b.box.lifts = True; b.phone.state = 'idle'
+    b.desk.add('The build finished.'); b.until(lambda: "Hello, it's Claude. The build finished." in b.speak.said)
+    b.until(lambda: b.box.state == 'voice'); b.close()
+
+
+class Clock:
+    def __init__(s, hm): s.t = time.mktime((2026, 12, 29, int(hm[:2]), int(hm[3:]), 0, 0, 0, -1))
+    def __call__(s): return s.t
+
+
+def a_desk(hm='15:00', reads='+4.98E0'):
+    d = tempfile.mkdtemp(); c = Clock(hm); r = [reads]
+    def m(a, q):
+        if isinstance(r[0], Exception): return str(r[0]), True
+        return r[0], False
+    k = desk.Desk(d + '/phone.json', m, lambda *a: None, c); k.clock, k.reads = c, r
+    return k
+
+
+def do(k, tool, **a):
+    out, bad = k.call(tool, a); return ('! ' if bad else '') + out[0]['text']
+
+
+def test_quiet_hours():
+    k = a_desk('23:10'); r = do(k, 'phone_call', message='x'); assert 'tomorrow at 8:00 AM' in r and 'quiet hours' in r, r
+    assert k.due() is None; k.clock.t += 8 * 3600; assert k.due() is None; k.clock.t += 3600; assert k.due()['message'] == 'x'
+    k = a_desk('03:00'); assert ' 8:00 AM' in do(k, 'phone_call', message='x') and 'tomorrow' not in do(k, 'phone_list')
+    assert 'ring now' in do(k, 'phone_call', message='fire', urgent=True) and k.due()['message'] == 'fire'
+    assert 'none' in do(k, 'phone_rules', quiet_from='00:00', quiet_to='0:00') and k.due()['message'] == 'x'
+    assert do(k, 'phone_rules', quiet_from='25:00').startswith('!') and desk.Desk(k.path, None).rules['quiet_from'] == '00:00'
+
+
+def test_calls_an_hour():
+    k = a_desk()
+    for i in range(6): do(k, 'phone_call', message=str(i))
+    n = 0
+    while True:
+        c = k.due()
+        if not c: break
+        k.ringing(c); n += 1; k.clock.t += 60
+    assert n == 4 and 'calls an hour' in do(k, 'phone_list'); assert k.add('u', urgent=True) and k.due()['message'] == 'u'
+    k.clock.t += 3600; assert k.due()['message'] == '4'
+
+
+def test_alarm():
+    k = a_desk(); r = do(k, 'phone_alarm', name='five volt rail', address=16, command='READ?', below=4.9, every_seconds=60)
+    assert 'every 1 minute and rings if the reading goes below 4.9' in r and 'It reads +4.98E0 now' in r, r
+    w = k.alarms[0]
+    k.reads[0] = '+4.80E0'; k.look(w); assert not k.calls; k.reads[0] = '+4.98E0'; k.look(w); assert not k.calls     # one stray reading
+    k.reads[0] = '+4.80E0'; k.look(w); k.look(w); k.look(w); assert len(k.calls) == 1 and k.calls[0]['why'] == 'alarm'
+    assert 'five volt rail' in k.calls[0]['message'] and '+4.80E0' in k.calls[0]['message'] and 'it has gone off' in do(k, 'phone_list')
+    k.reads[0] = '+4.98E0'; [k.look(w) for i in range(3)]; k.reads[0] = '+4.80E0'; k.look(w); k.look(w); assert len(k.calls) == 2
+    k2 = desk.Desk(k.path, k.measure, lambda *a: None, k.clock); assert k2.alarms[0]['name'] == 'five volt rail'
+    assert 'changed' in do(k, 'phone_alarm', name='Five volt rail', address=16, command='READ?', below=4.5) and len(k.alarms) == 1
+    assert 'Cancelled' in do(k, 'phone_cancel', what='five volt RAIL') and not k.alarms
+    assert do(k, 'phone_cancel', what='nope').startswith('!')
+
+
+def test_alarm_refused():
+    k = a_desk(); base = dict(name='n', address=16, command='READ?')
+    for bad in ({}, {'below': 5, 'above': 4}, {'below': True}, {'above': 1, 'address': 31}, {'above': 1, 'every_seconds': 1}):
+        assert do(k, 'phone_alarm', **dict(base, **bad)).startswith('!'), bad
+    k.reads[0] = OSError('the GRiD is not there'); assert 'not there' in do(k, 'phone_alarm', above=1, **base) and not k.alarms
+    k.reads[0] = 'HP3478A'; assert 'no number' in do(k, 'phone_alarm', above=1, **base)
+
+
+def test_alarm_goes_blind():
+    k = a_desk(); do(k, 'phone_alarm', name='oven', address=16, command='READ?', above=80); w = k.alarms[0]
+    k.reads[0] = OSError('no GRiD'); k.clock.t += 120; k.look(w); assert not k.calls
+    k.clock.t += 300; k.look(w); k.look(w); assert len(k.calls) == 1 and 'gone blind' in k.calls[0]['message'], k.calls
+
+
+def test_numbers():
+    k = a_desk()
+    for t, v in (('+4.98E0', 4.98), ('NDCV+4.98E-3', 4.98e-3), ('DCV 4.98;', 4.98), ('-.5', -.5), ('1.0,2.0', 1), ('FREQ 1.0E+7;', 1e7)):
+        k.reads[0] = t; assert k.read({'address': 1, 'command': 'x'})[0] == v, t
+
+
+def test_claude_code_has_the_tools():
+    k = a_desk(); d = tempfile.mkdtemp(); sock = d + '/v.sock'
+    json.dump({'mcpServers': {'grid': {'command': 'x'}}}, open(d + '/.mcp.json', 'w'))
+    assert phone_mcp.register(d, sock) and not phone_mcp.register(d, sock)
+    e = json.load(open(d + '/.mcp.json'))['mcpServers']; assert 'grid' in e
+    def talk(*m):
+        p = subprocess.run([e['phone']['command']] + e['phone']['args'], input='\n'.join(json.dumps(x) for x in m) + '\n', capture_output=True,
+                           text=True, env=dict(os.environ, **e['phone']['env'])); return [json.loads(l) for l in p.stdout.splitlines()]
+    call_ = {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'phone_call', 'arguments': {'message': 'done'}}}
+    assert talk(call_)[0]['result']['isError']                      # (nobody running: it says so)
+    v = mcp.ToolServer(sock, k, log=lambda *a: None).start()
+    o = talk({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}}, {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
+             {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, call_); v.stop()
+    assert len(o) == 3 and len(o[1]['result']['tools']) == 5 and 'It will ring now' in o[2]['result']['content'][0]['text'], o
+    assert k.calls[0]['message'] == 'done'
 
 
 def test_claude_fails():

@@ -1,7 +1,8 @@
-"""The telephone conversation: who speaks when, being interrupted, and calling back."""
-import collections, json, os, queue, re, threading, time, traceback
+"""The telephone conversation: who speaks when, being interrupted, and Claude's own calls (desk.py says when)."""
+import collections, queue, re, threading, time, traceback
 import numpy as np
-from .brain import CONTROL, make_brain
+from .brain import HANGUP, make_brain
+from .desk import clock
 from .port import to_ulaw
 
 AHEAD = 1920                    # u-law bytes kept waiting in the box: 240 ms
@@ -19,7 +20,7 @@ def spoken(t):
 
 
 class Speech:
-    """Text as it is written, out as whole sentences; <callback> and <hangup/> are held back for the end."""
+    """Text as it is written, out as whole sentences; <hangup/> is held back for the end."""
     def __init__(s, out): s.buf = ''; s.out = out
 
     def add(s, t):
@@ -30,53 +31,19 @@ class Speech:
             s.out(m.group(0)); s.buf = s.buf[m.end():].lstrip()
 
     def end(s):
-        """-> the controls: [(minutes, what)], hang up?"""
-        rest = s.buf; calls = []; bye = False; s.buf = ''
-        for m in CONTROL.finditer(rest):
-            if m.group(1): calls.append((float(m.group(1)), ' '.join(m.group(2).split())))
-            else: bye = True
-        rest = CONTROL.sub(' ', rest)
+        """-> hang up?"""
+        rest = HANGUP.sub(' ', s.buf); bye = rest != s.buf; s.buf = ''
         if rest.strip(): s.out(rest)
-        return calls, bye
-
-
-class Callbacks:
-    """What was promised, kept in a file so a restart doesn't forget it."""
-    MOST = 10
-
-    def __init__(s, path):
-        s.path = path; s.lock = threading.Lock()
-        try:
-            with open(path) as f: s.list = json.load(f)
-        except (OSError, ValueError): s.list = []
-
-    def _save(s):
-        os.makedirs(os.path.dirname(s.path), exist_ok=True)
-        with open(s.path + '.tmp', 'w') as f: json.dump(s.list, f)
-        os.replace(s.path + '.tmp', s.path)
-
-    def add(s, minutes, what, tries=0):
-        with s.lock:
-            if len(s.list) >= s.MOST: return False
-            s.list.append({'at': time.time() + max(0.2, min(minutes, 7 * 1440)) * 60, 'what': what, 'tries': tries,
-                           'asked': time.strftime('%-I:%M %p')})
-            s._save(); return True
-
-    def due(s):
-        with s.lock:
-            now = time.time()
-            for c in sorted(s.list, key=lambda c: c['at']):
-                if c['at'] <= now: s.list.remove(c); s._save(); return c
+        return bye
 
 
 class Phone:
-    def __init__(s, cfg, port, hear, speaker, vad, log=print, brain=make_brain):
-        s.cfg, s.port, s.hear, s.speaker, s.vad, s.log, s.brain_of = cfg, port, hear, speaker, vad, log, brain
+    def __init__(s, cfg, port, hear, speaker, vad, desk, log=print, brain=make_brain):
+        s.cfg, s.port, s.hear, s.speaker, s.vad, s.desk, s.log, s.brain_of = cfg, port, hear, speaker, vad, desk, log, brain
         s.state = 'gone'; s.q = queue.Queue(); s.lock = threading.Lock()
         s.play = collections.deque()            # [sentence or None, u-law, bytes sent]
         s.heard_text = []; s.waiting = 0; s.talk_since = None; s.stop = threading.Event()
-        s.thinking = None; s.last_sound = 0.0; s.call = 0; s.opening = None
-        s.callbacks = Callbacks(cfg.callbacks_file); s.greeting = None
+        s.thinking = None; s.last_sound = 0.0; s.call = 0
         port.on_audio, port.on_event = s.on_audio, s.on_event
 
     # ---- the port's thread: every 20 ms of a call ------------------------------------------------------------
@@ -145,51 +112,47 @@ class Phone:
         sp = Speech(s.say)
         try:
             said = brain.ask(text, sp.add, s.stop)
-            calls, bye = sp.end() if not s.stop.is_set() else ([], False)
-            s.promise(calls)
+            bye = not s.stop.is_set() and sp.end()
         finally: s.thinking = None
         s.log('Claude (%.1f s): %s' % (time.monotonic() - t0, ' '.join(said.split())))
         s.drain()
         if s.stop.is_set() and s.state == 'voice':
-            return brain.cut(' '.join(s.heard_text), ' [the callback is set]' if calls else ''), False
+            return brain.cut(' '.join(s.heard_text)), False
         return False, bye
-
-    def promise(s, calls):
-        for m, what in calls:
-            s.log('callback in %g min: %s' % (m, what))
-            if not s.callbacks.add(m, what): s.say("I already have too many calls to make, so I can't take that one.")
 
     def drain(s):
         """Till everything said has been heard, or they speak."""
         while (s.play or s.waiting > 160) and s.state == 'voice' and not s.stop.is_set(): time.sleep(0.05)
 
-    def run(s, forever=True):
-        brain = None; pending = ''; open_with = None
+    def brain(s): return s.brain_of(s.cfg, s.desk, s.log)
+
+    def run(s):
+        brain = None; pending = ''; ours = None         # ours: the call we are making, {'c': the desk's, 'audio': [...]}
         while True:
             try: kind, val, call = s.q.get(timeout=1)
             except queue.Empty:
                 if pending and s.state == 'voice' and not s.vad.talking: s.q.put(('more', None, s.call)); continue
-                if brain is None and s.state == 'idle':
-                    c = s.callbacks.due()
-                    if c: brain, open_with = s.ring_back(c)
+                if brain is None and ours is None and s.state == 'idle':
+                    c = s.desk.due()
+                    if c: brain, ours = s.ring(c)
                 continue
             try:
                 if kind == 'quit': return
-                if kind == 'ringing' and brain is None: brain = s.brain_of(s.cfg, s.log)   # (Claude Code starts meanwhile)
+                if kind == 'ringing' and brain is None: brain = s.brain()               # (Claude Code starts meanwhile)
                 elif kind == 'start':
                     s.stop.clear(); pending = ''
-                    if open_with:
-                        s.log('callback answered')
-                        with s.lock: s.play.extend([t, a, 0] for t, a in open_with['audio'])
+                    if ours:
+                        s.log('they answered'); s.hello(call)
+                        with s.lock: s.play.extend([t, a, 0] for t, a in ours['audio'])
                     else:
                         s.log('call'); s.say(s.cfg.greeting)
-                    if brain is None: brain = s.brain_of(s.cfg, s.log)
-                elif kind == 'noanswer' and open_with:
-                    c = open_with['c']; s.log('callback: no answer')
-                    if c['tries'] < 2: s.callbacks.add(5, c['what'], c['tries'] + 1)
-                    brain.close(); brain = open_with = None
+                    if brain is None: brain = s.brain()
+                    if not ours: pending = s.tell_missed()
+                    ours = None
+                elif kind == 'noanswer' and ours:
+                    s.gave_up(ours); brain and brain.close(); brain = ours = None
                 elif kind == 'end':
-                    s.log('hung up'); open_with = None
+                    s.log('hung up'); ours = None; pending = ''
                     if brain: brain.close(); brain = None
                 elif kind in ('said', 'more') and call == s.call and s.state == 'voice':
                     if kind == 'said':
@@ -206,29 +169,55 @@ class Phone:
                 s.log(traceback.format_exc().rstrip()); s.stop.clear()
                 if s.state == 'voice': s.say("I'm sorry, I've lost my connection. Try me again in a moment.")
 
-    def ring_back(s, c):
-        """Do what was promised, have the opening words ready, then ring."""
-        s.log('callback: %s' % c['what']); brain = None
-        try:
-            brain = s.brain_of(s.cfg, s.log); audio = []
-            s.stop.clear()
+    # ---- our own calls ---------------------------------------------------------------------------------------
+    def hello(s, call):
+        """They have picked up: let the handset reach their ear, and let them say hello."""
+        t0 = time.monotonic()
+        while s.state == 'voice' and time.monotonic() - t0 < (4 if s.vad.talking else 1.5):
+            if any(k == 'said' and c == call for k, v, c in list(s.q.queue)): break
+            time.sleep(0.02)
+        kept = []
+        while True:
+            try: kept.append(s.q.get_nowait())
+            except queue.Empty: break
+        for k in kept:
+            if not (k[0] == 'said' and len(k[1]) < 1.5 * 16000): s.q.put(k)     # ("hello?" wants no answer of its own)
 
-            def out(t):
-                t = spoken(t)
-                if t: audio.append((t, to_ulaw(np.concatenate([s.speaker.say(t), np.zeros(1200, np.float32)]))))
-            sp = Speech(out)
-            brain.ask('[You are calling them, as you promised at %s. The phone has not rung yet. What you were to do: %s\n'
-                      'Do anything that needs doing now, saying nothing while you do. Then write only what you say when they '
-                      'pick up, starting with who you are.]' % (c['asked'], c['what']), sp.add, s.stop)
+    def tell_missed(s):
+        """Words for Claude about calls they didn't answer, when they ring in."""
+        m = s.desk.take_missed()
+        if not m: return ''
+        return ('[They have just picked up to call you, and have said nothing yet. You rang them and they didn\'t answer: %s. '
+                'Tell them in a sentence or two, then ask what they need.]' % '; '.join(
+                    'at %s, to say: %s' % (clock(c['rang']), c['opening']) for c in m))
+
+    def gave_up(s, ours):
+        c = ours['c']; last = s.desk.unanswered(c, ' '.join(t for t, a in ours['audio']))
+        s.log('no answer%s' % (', and that was the last try' if last else ''))
+        if last: s.port.command('missed')
+
+    def ring(s, c):
+        """Look into it, have the opening words ready, then ring."""
+        s.log('calling them: %s' % c['message']); brain = None; audio = []
+        def out(t):
+            t = spoken(t)
+            if t: audio.append((t, to_ulaw(np.concatenate([s.speaker.say(t), np.zeros(1200, np.float32)]))))
+        try:
+            brain = s.brain(); s.stop.clear(); sp = Speech(out)
+            brain.ask('[You are about to ring them: the phone has not rung yet. %s at %s.%s This is what the call is for: %s\n%s'
+                      'Do anything that needs doing first (a reading, say), saying nothing while you do. Then write only what you '
+                      'say when they pick up, starting with who you are.]' % (
+                          'An alarm they set went off' if c['why'] == 'alarm' else 'They asked for this call', clock(c['asked']),
+                          ' They didn\'t answer %d earlier tr%s.' % (c['tries'], 'y' if c['tries'] == 1 else 'ies') if c['tries'] else '',
+                          c['message'], 'Background: %s\n' % c['background'] if c['background'] else ''), sp.add, s.stop)
             sp.end()
-        except Exception as e:
-            s.log(traceback.format_exc().rstrip())
-            t = "Hello, it's Claude, calling back as I promised. It was about this: %s. I couldn't look into it, though." % c['what']
-            audio = [(t, to_ulaw(s.speaker.say(t)))]
-        if s.state != 'idle':                           # (they picked up meanwhile)
-            s.callbacks.add(2, c['what'], c['tries'])
+        except Exception:
+            s.log(traceback.format_exc().rstrip()); audio = []
+            if brain: brain.close(); brain = None               # (a new one when they answer)
+        if not audio: out("Hello, it's Claude. %s" % c['message'])              # (Claude can't be reached: the bare message)
+        if s.state != 'idle':                                                   # (they picked it up meanwhile)
+            s.desk.put_back(c, 60)
             if brain: brain.close()
             return None, None
-        if brain is None: brain = s.brain_of(s.cfg, s.log)
-        s.port.command('ring 5')
+        s.desk.ringing(c); s.port.command('ring %d' % s.desk.rules['rings'])
         return brain, {'c': c, 'audio': audio}

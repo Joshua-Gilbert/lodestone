@@ -39,6 +39,7 @@ speak = "en_US-ryan-medium"  # or en_US-joe-medium, en_US-lessac-medium, en_US-h
 hear = "moonshine"           # or whisper-base, whisper-small (better with odd words, slower); --setup after a change
 volume = 0.5                 # 0.05 to 1
 # greeting = "Hello, this is Claude."
+# (quiet hours, alarms and the like: just ask Claude, on the phone or in Claude Code)
 
 [web]                        # CLAUDE /W: Firefox on this Pi, shown as text (gridfox)
 # command = "/home/pi/gridlink/venv/bin/python -m gridfox"   # (the default: gridlink's own Python)

@@ -9,7 +9,7 @@ class Config(GridConfig):
         s.voice_port = 'auto'; s.brain = 'auto'; s.voice_model = MODELS['sonnet']
         s.hear = 'moonshine'; s.speak = 'en_US-ryan-medium'; s.volume = 0.5
         s.models = os.path.expanduser('~/gridlink/voice-models')
-        s.callbacks_file = os.path.expanduser('~/gridlink/voice-callbacks.json')
+        s.desk_file = os.path.expanduser('~/gridlink/phone.json')
         s.greeting = 'Hello, this is Claude.'
 
     def apply(s, d):
