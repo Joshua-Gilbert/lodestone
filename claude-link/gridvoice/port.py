@@ -1,6 +1,7 @@
 """GRIDLINE's voice link: its USB port while this program runs the voice calls (gridline's vlink.h has the frames)."""
 import struct, threading, time
 import numpy as np
+from gridlink.wireless import is_wireless, open_wireless, paired
 
 SYNC = 0xA6
 MOST = 200
@@ -53,17 +54,18 @@ def to_ulaw(x):
 CP210X = 0x10C4                 # Silicon Labs: the Audio Kit's USB serial chip
 
 
-def find(ports=None):
-    """GRIDLINE's port, by its USB chip.  Other adapters are never opened: what we'd say isn't meant for them."""
+def find(ports=None, wireless=paired):
+    """GRIDLINE's port, by its USB chip; or over Bluetooth, if it's paired and there is no cable.  Other adapters are never opened: what we'd say isn't meant for them."""
     if ports is None:
         from serial.tools import list_ports
         ports = list(list_ports.comports())
     mine = sorted(p.device for p in ports if p.vid == CP210X)
     if len(mine) == 1: return mine[0]
+    if not mine and wireless(): return 'bluetooth'
     others = ', '.join('%s (%s)' % (p.device, p.description) for p in ports if p.vid and p.vid != CP210X) or 'none'
     if mine: raise OSError('more than one CP210x serial port: %s. Say which with --port or [voice] port' % ', '.join(mine))
     raise OSError('not on USB (no CP210x serial port). Is the cable in the kit\'s UART socket, not POWER, and is it a data '
-                  'cable? Other serial ports: %s' % others)
+                  'cable? (It can do without one: README, "Without the cable".) Other serial ports: %s' % others)
 
 
 class Port:
@@ -75,6 +77,9 @@ class Port:
     def _open(s):
         import serial
         path = find() if s.path == 'auto' else s.path
+        if is_wireless(path):
+            p = open_wireless(path); s.where = path; s.said = None
+            return p
         p = serial.Serial()
         p.port, p.baudrate, p.timeout, p.write_timeout = path, 115200, 0.02, 5
         p.dtr = False; p.rts = False            # (they drive the ESP32's reset)

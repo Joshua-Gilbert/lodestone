@@ -5,7 +5,8 @@
 // Two filters: one always learns; the other, which does the work, takes the learner's coefficients only while they
 // do better, so somebody talking over us doesn't spoil it.  What is still left of our voice is then turned down
 // unless the person is speaking.  Before the filter has learned the line (the first second or two of the first call),
-// nothing gets through while we speak.
+// nothing gets through while we speak.  A person at the far end (a cell call) has open set: they'd sooner hear a second
+// of faint echo than lose words, and their side is never quite silent.
 #pragma once
 #include <stdint.h>
 
@@ -23,6 +24,7 @@ typedef struct {
     float fast, gain;
     int trained;                        // the filter has once taken out most of the echo
     int run, learn, better;
+    int open;                           // the far end is a person: never held shut
 } aec_t;
 
 void aec_init(aec_t *a);

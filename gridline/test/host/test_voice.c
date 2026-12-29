@@ -58,8 +58,32 @@ static double run(aec_t *a, int ms, int delay, double far_level, double near_lev
     return 10 * log10(echo / (rest + 1));
 }
 
+// A person's side of a cell call hisses all the time, 45 dB down, and the filter knows nothing yet: whoever is on the
+// line must be heard from the first word.  (Held shut for speech recognition, they aren't.)
+static double through(int open)
+{
+    static aec_t a;
+    static int16_t far[8000], line[8000], out[8000];
+    uint32_t s1 = 5, s2 = 9;
+    memset(far, 0, sizeof far);
+    memset(line, 0, sizeof line);
+    aec_init(&a);
+    a.open = open;
+    add_noise(far, 8000, -45, &s1);
+    add_noise(line, 8000, -25, &s2);
+    for (int k = 200; k < 8000; k++) line[k] = (int16_t)(line[k] + far[k - 200] / 6);
+    double in = 0, got = 0;
+    for (int k = 0; k < 8000; k += 80) aec_run(&a, far + k, line + k, out + k, 80);
+    for (int k = 800; k < 8000; k++) in += (double)line[k] * line[k], got += (double)out[k] * out[k];
+    return 10 * log10(got / in);
+}
+
 void test_voice(void)
 {
+    g_test = "heard over hiss";
+    CHECK(through(1) > -1, "%.1f dB", through(1));
+    CHECK(through(0) < -20, "%.1f dB", through(0));
+
     g_test = "frames";
     {
         static vl_rx_t r;

@@ -16,6 +16,7 @@ CLAUDE.COM's 2 s and the GRiD isn't held for long by one read.
 """
 import time
 from . import glp
+from .wireless import is_wireless, open_wireless
 from .link import PortKeeper, _close
 
 FRAME_MAX = 3340 + glp.OVERHEAD                 # CLAUDE 1.6's RXPAY, as the Pico bridge's
@@ -201,6 +202,8 @@ class GridlineLink(ModemLink):
     def _open_port(s):
         if s.opener is not None:
             ser = s.opener(s.port)
+        elif is_wireless(s.port):
+            ser = open_wireless(s.port, 0.05)
         else:
             import serial
             ser = serial.Serial()

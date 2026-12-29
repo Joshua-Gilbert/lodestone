@@ -2,11 +2,11 @@
 
 The spec is the project doc "GRIDLINE: an ESP32 phone line for the GRiD's modem, the red 2500, Claude and the cell
 phone". GRIDLINE is a one-line telephone exchange on an ESP32-Audio-Kit V2.2 (ESP32-A1S) with a KS0835F SLIC. The GRiD's
-Option 331 modem and the WE 2500 plug into it as if it were the phone company. Later stages make it the far end of
-the call:
-- outside calls through the cell phone over Bluetooth HFP;
+Option 331 modem and the WE 2500 plug into it as if it were the phone company. It is also the far end of
+the call.
 
-Claude's voice (stage 5) is in: dial 252 while `gridvoice` runs on the Pi (`claude-link/README.md`).
+Claude's voice (stage 5) is in: dial 252 while `gridvoice` runs on the Pi (`claude-link/README.md`). So are outside calls
+through a cell phone (stage 4), and a wireless port for the Pi: see "Bluetooth" below.
 
 Stage 2 adds the modem, at 2400, 1200 or 300 baud, in place of the HT802, Asterisk and the USB modem in
 `docs/serial-link.md`. The GRiD dials 300, the box answers, and the bytes go over USB to gridlink on the Pi.
@@ -23,12 +23,16 @@ Stage 1 is the exchange alone:
 This is the spec's dial plan so far. A full match ends the number at once. Any other number ends
 after a 4 s gap.
 
-| Number | Now | Later |
-|---|---|---|
-| 300 | one ring, then the modem answers | |
-| 252 ("CLA") | Claude, when `gridvoice` has the USB port; else ringback | |
-| 201 | busy | (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
-| 9 + number, or any other | reorder after the gap | an outside call through the cell phone (stage 4) |
+| Number | Gets |
+|---|---|
+| 300 | one ring, then the modem answers |
+| 252 ("CLA") | Claude, when `gridvoice` has the port; else ringback |
+| 201 | busy (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
+| 9 + number | an outside call through the cell phone. A whole US number goes at once, others after the gap |
+| 9 alone | takes over the call the cell phone is on |
+| 911 | the cell phone, after the gap |
+| `*28` ("\*BT") | lets a phone or computer pair for 2 minutes |
+| any other | reorder after the gap; so do 9 and 911 with no cell phone connected |
 
 Other timings:
 - **No digits:** dial tone for 30 s, then reorder.
@@ -43,6 +47,8 @@ Other timings:
   difference. Never clip a probe's ground lead to TIP or RING.
 - **SLIC pins:** RM, F/R, SHK and PD are logic, but they sit next to TIP and RING on the module. A slipped probe
   between pins 2 and 3 puts line voltage on an ESP32 pin.
+- **911:** don't count on this phone for it. It works only while the box has power and the cell phone is
+  charged, in range and connected. Use the cell phone itself.
 - **PD:** never drive it high. It is left unconnected on the perfboard (see the wiring table); the carrier drives
   it through a 2N7000.
 
@@ -174,7 +180,7 @@ console.
 ## Tests on the host
 
 ```
-python3 gridline/test/run_host_tests.py          # or: ... dtmf  (tones, dtmf, hook, ring, line)
+python3 gridline/test/run_host_tests.py          # or: ... dtmf  (the suites below)
 ```
 
 The suites build the line core (`components/linecore`, the same sources the ESP32 builds) with the host compiler,
@@ -208,6 +214,9 @@ under the address and undefined-behaviour sanitizers:
 - **v22:** calls at 2400 and 1200 with the caller's end made from the same `v22.c`: echo, noise, a second path, a
   retrain from the caller, a jump in its phase and timing, the caller going, nobody there, and our signal's level.
 - **voice:** the voice link's frames, and the echo canceller: late, coloured echoes, with and without somebody talking.
+- **cell:** outside calls, with a cell phone whose indicators change late and one at a time: answered here, there and by
+  nobody; dialed, refused, out of range; its own calls left alone or taken over; call waiting. And the buffer between the
+  two clocks, 200 ppm apart.
 - **hayes:** gridlink's commands, `+++` and its guard, a frame's leftovers after a dropped call.
 
 `test/cross_spandsp.py` places 1200 and 2400 calls from spandsp's V.22bis modem, written by other people.
@@ -249,6 +258,9 @@ under the address and undefined-behaviour sanitizers:
 | `gain N` | codec line-in gain 0–8 (3 dB steps) |
 | `input 1|2` | codec input: LIN1/RIN1 or LIN2/RIN2 (the LINEIN jack, by default) |
 | `in l|r` | listen to the left or right input channel (`level` shows both) |
+| `bt [pair\|forget]` | Bluetooth: the address, what's connected, memory left; `pair` is `*28`; `forget` drops every pairing |
+| `cell [ring on\|off]` | whether the cell phone's calls ring the line (kept through a power cut) |
+| `cell hear N`, `cell talk N` | a cell call's level to the line, and from it, −24 to +18 dB (kept) |
 | `slic on\|off` | power the SLIC up or down through PD (carrier only) |
 | `lcd` | where the display was found |
 | `linepower [force\|auto]` | show, override (bench only) or restore the display-based line-power check |
@@ -295,6 +307,25 @@ of its 11.5.
 The box takes Claude's own voice out of what the line sends back (`linecore/aec.c`), so it can be interrupted without
 hearing itself. The filter learns the line in the first second or two of the first call after power-up, and nothing gets
 through while Claude speaks till then. The chip runs at 240 MHz for this.
+
+## Bluetooth
+
+The box is called GRIDLINE. Dial `*28` (or type `bt pair`) and it can be found and paired with for 2 minutes, or until
+something has. The display shows six figures: say yes on the phone or computer only if it shows the same ones. At any other
+time it can't be found and refuses to pair, and it never keeps a pairing where no figures were compared.
+
+**A cell phone** sees a hands-free kit, and the line is its extension:
+- It rings, the line rings, with the caller's number on the display. Answer either one.
+- 9 and a number calls out. Keys pressed during a call go to the far end; a hook flash changes to a waiting call.
+- The box looks for the phone once a minute while it's away. One phone at a time: the last one paired.
+- A call made or answered on the cell phone stays there. Dial 9 alone to bring it to the line.
+- The sound is 8 kHz (CVSD). `linecore/jbuf.c` takes up the difference between the phone's clock and the codec's.
+
+**A computer** gets the serial port, on RFCOMM channel 5: the console, the modem's port and the voice link, as on USB
+(`claude-link/README.md`, "Without the cable"). The port goes to whichever spoke last, except during a computer's call.
+
+`main/bt.c` is the only part that touches ESP-IDF's stack; what to do about a call is `linecore/cell.c`. It uses about half
+of the 1.5 MB program partition.
 
 ## Bench steps
 
@@ -354,6 +385,15 @@ through while Claude speaks till then. The chip runs at 240 MHz for this.
 For the tones' spectrum, use the 7L5 with the L3-1, which covers the voice band; the 2755AP starts far above it.
 On VR or TIP–RING, look for each tone's pair at the right levels and nothing else, and look at 1004 Hz for
 harmonics. The scope's FFT will do for a quick look.
+
+### Bluetooth, with a cell phone
+
+1. `bt`: the box's address, and how much memory is left.
+2. Dial `*28`, hang up, and pair from the phone's Bluetooth settings. The display's six figures must be the phone's. The
+   idle display then says `BT: cell`.
+3. Call the cell phone from another one: the line rings. Pick up; both sides should hear each other.
+4. Dial 9 and a number you know. If one side is faint or harsh, `cell hear N` and `cell talk N`.
+5. After some minutes on a call, `cell`: the slips count up slowly (a few a minute), the gaps hardly at all.
 
 ### 3. With the GRiD
 

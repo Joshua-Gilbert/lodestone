@@ -3,6 +3,7 @@
 // step, a 10 ms block at a time, so the tone follows the line's state within a block or two.
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 #include "aec.h"
 #include "board.h"
 #include "driver/i2s_std.h"
@@ -13,6 +14,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "gridline.h"
+#include "bt.h"
 #include "modem.h"
 #include "sdkconfig.h"
 #include "tonegen.h"
@@ -114,6 +116,32 @@ static void voice_block(int16_t *in, int16_t *out, int n)
     }
 }
 
+// A cell call's block: the cell phone's sound out, the line's back with our echo taken off, so the far end doesn't hear
+// itself.  A key's tone stays here: the phone sends the other end its own (cell.c).
+static void cell_block(int16_t *in, int16_t *out, int n, int key)
+{
+    static int was;
+    static float kept[AEC_TAPS];
+    if (cell_on != was) {
+        was = cell_on;
+        aec.open = was;
+        if (was) {
+            bt_audio_flush();
+            aec_call(&aec);
+            memcpy(kept, aec.w, sizeof kept);       // ringback and other tones teach it the line badly: Claude's
+        } else {                                    // calls get back what they had learned
+            memcpy(aec.w, kept, sizeof kept);
+            memcpy(aec.l, kept, sizeof kept);
+        }
+    }
+    if (!was) return;
+    bt_audio(NULL, out, n);
+    aec_run(&aec, out, in, in, n);
+    voice_erle = (int)aec_erle(&aec);
+    int16_t quiet[GL_BLOCK] = {0};
+    bt_audio(key ? quiet : in, NULL, n);
+}
+
 static void audio_task(void *arg)
 {
     static int16_t in[GL_BLOCK * 2], out[GL_BLOCK * 2], mono[GL_BLOCK], tone[GL_BLOCK];
@@ -141,6 +169,7 @@ static void audio_task(void *arg)
         tonegen_fill(&tg, tone, n);
         modem_block(mono, tone, n);                 // (in the tone's place)
         voice_block(mono, tone, n);                 // (likewise; and takes our echo out of mono)
+        cell_block(mono, tone, n, dtmf_held(&dt));  // (likewise)
 
         char keys[4];
         int m = modem_on ? 0 : dtmf_feed(&dt, mono, n, keys, 4);

@@ -143,4 +143,9 @@ config GRIDLINE_IN_RIGHT
         DTMF receiver listens to the right channel.  'in l|r' on the console switches it until the next reboot;
         'level' shows both channels.
 
+config GRIDLINE_BT
+    bool "Bluetooth: outside calls through a cell phone, and a wireless port for the Pi"
+    depends on BT_ENABLED && BT_HFP_CLIENT_ENABLE && BT_SPP_ENABLED
+    default y
+
 endmenu

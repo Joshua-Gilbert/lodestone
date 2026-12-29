@@ -32,7 +32,8 @@ command = "claude"           # sign in once with `claude` at the Pi's own termin
 dir = "~/grid"               # where it starts: put CLAUDE.md here; .mcp.json is kept up to date
 
 [voice]                      # Claude on GRIDLINE's telephone (python -m gridvoice; dial 252)
-port = "auto"                # GRIDLINE's USB port, found by its CP210x chip, or a path (gridlink can't have it at the same time)
+port = "auto"                # GRIDLINE's USB port, found by its CP210x chip, or Bluetooth if it's paired; a path; or
+                             # "bluetooth" (gridlink can't have it at the same time)
 brain = "auto"               # api (the key above), plan (Claude Code, signed in), or auto: api when there is a key
 model = "sonnet"             # quicker to answer than opus
 speak = "en_US-ryan-medium"  # or en_US-joe-medium, en_US-lessac-medium, en_US-hfc_female-medium (--voices: samples)

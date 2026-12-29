@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "board.h"
+#include "bt.h"
 #include "es8388.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -19,6 +20,7 @@
 QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 StreamBufferHandle_t to_line, from_line;
 volatile int modem_on, modem_baud, modem_snr, modem_us, port_quiet;
+volatile int cell_on, cell_link_up, missed_call;
 volatile int voice_port, voice_on, voice_flush, voice_erle;
 volatile int modem_how = MA_AUTO;
 volatile int modem_dbm0 = CONFIG_GRIDLINE_MODEM_DBM0;
@@ -45,9 +47,11 @@ void say(const char *fmt, ...)
 {
     if (port_quiet) return;
     va_list a;
+    char b[256];
     va_start(a, fmt);
-    vprintf(fmt, a);
+    int n = vsnprintf(b, sizeof b, fmt, a);
     va_end(a);
+    if (n > 0) port_text(b, n < (int)sizeof b ? (size_t)n : sizeof b - 1);
 }
 
 static void post(const log_item_t *it)
@@ -60,6 +64,7 @@ static void on_event(void *ctx, const line_event_t *e)
     log_item_t it = {.kind = LOG_EVENT};
     it.e = *e;
     post(&it);
+    bt_line(e);
     if (voice_port) {
         dte_ev_t d = {.type = DE_LINE, .e = *e};
         xQueueSend(dte_q, &d, 0);
@@ -78,6 +83,10 @@ static void handle(const cmd_t *c)
     case CMD_DIGIT: line_dtmf(&line, (char)c->arg); break;
     case CMD_VOICE_ANSWER: line_voice_answer(&line); break;
     case CMD_VOICE_RING: if (line_power && slic_on) line_voice_ring(&line, c->arg); else on_event(NULL, &(line_event_t){.type = LE_REFUSED, .t = line.now}); break;
+    case CMD_CELL_RING: if (line_power && slic_on) line_cell_ring(&line); break;
+    case CMD_CELL_STOP: line_cell_stop(&line); break;
+    case CMD_CELL_OVER: if (line.state == LS_CELL) line_hangup(&line); break;
+    case CMD_CELL_REFUSE: line_cell_refuse(&line); break;
     case CMD_ANSWER: line_answer(&line); break;
     case CMD_HANGUP: line_hangup(&line); break;
     case CMD_RINGS: line.cfg.modem_rings = c->arg; break;
@@ -104,6 +113,7 @@ static void tick(void *arg)
     while (xQueueReceive(digit_q, &key, 0) == pdTRUE) line_dtmf(&line, key);
     while (xQueueReceive(cmd_q, &c, 0) == pdTRUE) handle(&c);
     int live = line_power && slic_on;               // SLIC powered, and not powered down through PD
+    line.cell_ok = cell_link_up;
     line_tick(&line, now_ms(), live ? board_shk() : 0);   // powered-down SHK isn't valid: read it as on-hook
     if (!live && line.state == LS_RINGING) line_ring_stop(&line);
     int rm = live ? line.rm : 0;                    // never drive an unpowered SLIC's inputs
@@ -116,6 +126,8 @@ static void tick(void *arg)
     tone_now = line.tone;
     modem_on = line.state == LS_DATA;
     voice_on = line.state == LS_VOICE;
+    cell_on = line.state == LS_CELL;
+    if (voice_on) missed_call = 0;
 
     static uint32_t t_lcd;
     if (line.now - t_lcd >= 50) {                   // the display's copy, 20 times a second
@@ -126,6 +138,9 @@ static void tick(void *arg)
         s.baud = modem_baud;
         s.ring_burst = line.ring.burst + 1;
         s.slic_on = slic_on;
+        s.rings_for = line.rings_for;
+        s.missed = missed_call;
+        bt_status(&s.bt);
         memcpy(s.digits, line.digits, sizeof s.digits);
         lcd_publish(&s);
     }
@@ -222,6 +237,7 @@ void app_main(void)
     printf("dial plan:");
     for (const plan_entry_t *e = cfg.plan; e->number; e++)
         printf(" %s %s (%s);", e->number, line_route_name(e->route), e->what);
-    printf(" any other number: reorder after a 4 s gap (outside calls: stage 4)\n'help' for commands\n");
+    printf(" 9 and a number, or 911: the cell phone; any other: reorder after a 4 s gap\n'help' for commands\n");
     console_start();
+    bt_start();
 }

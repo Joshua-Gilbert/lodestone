@@ -122,9 +122,36 @@ def test_finds_the_box():
     keyspan, pico, box = P('/dev/ttyUSB0', 0x06CD, 'Keyspan USA-19H'), P('/dev/ttyACM0', 0x2E8A, 'Pico'), P('/dev/ttyUSB1', 0x10C4)
     assert port.find([keyspan, pico, box]) == '/dev/ttyUSB1'
     for ports, want in (([keyspan, pico], 'Keyspan'), ([], 'none'), ([box, P('/dev/ttyUSB2', 0x10C4)], 'more than one')):
-        try: port.find(ports)
+        try: port.find(ports, lambda: None)
         except OSError as e: assert want in str(e), e
         else: assert 0, 'it took one'
+
+
+def test_wireless():
+    import socket, types
+    from gridlink import wireless as w
+    said = {'devices': 'Device 11:22:33:44:55:66 Keyboard\nDevice AA:BB:CC:DD:EE:0F GRIDLINE\n'}
+    run = lambda a, **k: types.SimpleNamespace(stdout=said.get(a[1], ''))
+    assert w.paired(run) == 'AA:BB:CC:DD:EE:0F'
+    said.clear(); assert w.paired(run) is None
+    def none(*a, **k): raise FileNotFoundError('bluetoothctl')
+    assert w.paired(none) is None
+    keyspan = types.SimpleNamespace(device='/dev/ttyUSB0', vid=0x06CD, description='Keyspan')
+    assert port.find([keyspan], lambda: 'AA:BB:CC:DD:EE:0F') == 'bluetooth'
+    for spec, word in (('bluetooth', '*28'), ('bluetooth:nonsense', 'not a Bluetooth address')):
+        try: w.open_wireless(spec, find=lambda: None)
+        except OSError as e: assert word in str(e), e
+        else: raise AssertionError('it opened')
+    a, b = socket.socketpair(); p = w.WirelessPort(a)
+    assert p.read(10) == b'' and p.in_waiting == 0
+    b.sendall(b'hello'); time.sleep(.05); assert p.in_waiting == 5 and p.read(3) == b'hel'
+    p.reset_input_buffer(); assert p.in_waiting == 0
+    p.write(b'voice\r'); assert b.recv(10) == b'voice\r'
+    b.close()
+    try: p.read(1)
+    except OSError: pass
+    else: raise AssertionError('a dead link read as silence')
+    p.close()
 
 
 def test_call_and_answer():

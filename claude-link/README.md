@@ -350,11 +350,28 @@ sudo systemctl enable --now gridvoice      # to leave it running
 ```
 
 - **Settings:** `[voice]` in `config.toml`. It uses the API key if there is one, else Claude Code on your plan.
-- **The port:** gridvoice needs GRIDLINE's USB port to itself, so gridlink can't use `--bridge gridline` meanwhile, and
+- **The port:** gridvoice needs GRIDLINE's port to itself, so gridlink can't use `--bridge gridline` meanwhile, and
   the GRiD's calls to 300 ring unanswered. gridlink on the GPIB bridge isn't affected.
 - **Hearing and speaking** run on the Pi (Moonshine and Piper). Claude gets the text, not the sound.
 - **Readings** go through gridlink, so the GRiD must be running `CLAUDE /T`, and only the addresses in
   `[permissions] measure` can be asked. It can't change a setting, run a program or write a file.
+
+### Without the cable
+
+GRIDLINE can reach the Pi over Bluetooth in place of its USB cable. Pair them once:
+
+```
+bluetoothctl
+power on
+scan on                      # then dial *28 on GRIDLINE's phone, and wait for "Device ... GRIDLINE"
+pair AA:BB:CC:DD:EE:FF       # its address; say yes if the six figures are the display's
+trust AA:BB:CC:DD:EE:FF
+exit
+```
+
+With `port = "auto"` gridvoice uses the cable when it's there and Bluetooth when it isn't; `port = "bluetooth"` never uses
+the cable. For the GRiD's calls to 300: `gridlink --bridge gridline --port bluetooth`. The venv must be made with the
+system's Python (`/usr/bin/python3 -m venv venv`), which knows Bluetooth; some others don't.
 
 ### Claude ringing you
 
@@ -502,7 +519,7 @@ every byte checked.
 ## Files
 
 - `gridlink/` - the Pi service (Python 3.11+, for `tomllib` to read the config; `pyserial`, `pyte`, `pillow`; `anthropic` for chat).
-  `serline.py`: the serial, modem and GRIDLINE transports for SERLINK.COM.
+  `serline.py`: the serial, modem and GRIDLINE transports for SERLINK.COM; `wireless.py`: GRIDLINE's port over Bluetooth.
   Term: `term.py` (the pty), `termscreen.py` (pyte, the cell diff), `router.py`
   (chat, Term or web), `mcp.py` (the MCP server and its socket). Pictures:
   `picture.py` (the encoder, dithering), `plot.py` (plots in one bit),

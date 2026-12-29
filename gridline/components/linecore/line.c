@@ -5,24 +5,25 @@
 
 // The spec's dial plan so far: 300 is the modem, and 252 is Claude, who answers when a computer runs the voice calls
 // (vlink.h) and rings on otherwise.  201, the line's own number in docs/serial-link.md, is busy, as calling yourself
-// is: it gives the GRiD's X4 a busy tone to find.  Any other number ends after a short gap and will go out through the cell phone
-// (stage 4); for now it gets reorder.
+// is: it gives the GRiD's X4 a busy tone to find.  *28 (*BT) lets a phone or computer pair for two minutes.  9 and a number
+// goes out through the cell phone, and so does 911; any other number ends after a short gap and gets reorder.
 const plan_entry_t line_default_plan[] = {
     {"300", ROUTE_MODEM, "modem"},
     {"252", ROUTE_VOICE, "Claude"},
     {"201", ROUTE_BUSY, "this line"},
+    {"*28", ROUTE_PAIR, "pairing"},
     {NULL, 0, NULL},
 };
 
 static const char *const state_names[LS_COUNT] = {
-    "idle", "ringing", "dialtone", "digits", "ringback", "data", "voice", "busy", "reorder", "answered", "lockout",
+    "idle", "ringing", "dialtone", "digits", "ringback", "data", "voice", "cell", "busy", "reorder", "answered", "lockout",
 };
 
 const char *line_state_name(line_state_t s) { return (unsigned)s < LS_COUNT ? state_names[s] : "?"; }
 
 const char *line_route_name(route_t r)
 {
-    return r == ROUTE_RINGBACK ? "ringback" : r == ROUTE_BUSY ? "busy" : r == ROUTE_MODEM ? "modem" : r == ROUTE_VOICE ? "voice" : "reorder";
+    return r == ROUTE_RINGBACK ? "ringback" : r == ROUTE_BUSY ? "busy" : r == ROUTE_MODEM ? "modem" : r == ROUTE_VOICE ? "voice" : r == ROUTE_CELL ? "cell" : r == ROUTE_PAIR ? "pairing" : "reorder";
 }
 
 void line_default_cfg(line_cfg_t *c)
@@ -42,9 +43,16 @@ int line_plan_match(const plan_entry_t *plan, const char *digits, route_t *route
 {
     for (const plan_entry_t *e = plan; e && e->number; e++)
         if (!strcmp(e->number, digits)) { *route = e->route; *what = e->what; return 1; }
-    *route = ROUTE_REORDER;
-    *what = "outside call (cell phone, stage 4)";
+    int out = digits[0] == '9';                         // (911 too)
+    *route = out ? ROUTE_CELL : ROUTE_REORDER;
+    *what = out ? "cell phone" : "no such number";
     return 0;
+}
+
+// 9 and a whole US number: no need to wait for the gap.  (911 does wait: a slip of the finger can still hang up.)
+static int whole(const char *d, int n)
+{
+    return d[0] == '9' && ((n == 11 && d[1] >= '2' && d[1] <= '9') || (n == 12 && d[1] == '1' && d[2] >= '2' && d[2] <= '9'));
 }
 
 static void emit(line_t *l, line_event_t *e)
@@ -110,6 +118,7 @@ static void route(line_t *l)
     route_t r;
     const char *what;
     line_plan_match(l->cfg.plan, l->digits, &r, &what);
+    if (r == ROUTE_CELL && !l->cell_ok) { r = ROUTE_REORDER; what = "no cell phone connected"; }
     line_event_t e;
     memset(&e, 0, sizeof e);
     e.type = LE_ROUTE;
@@ -119,7 +128,8 @@ static void route(line_t *l)
     emit(l, &e);
     l->route = r;
     l->calls = 0;
-    enter(l, r == ROUTE_RINGBACK || r == ROUTE_MODEM || r == ROUTE_VOICE ? LS_RINGBACK : r == ROUTE_BUSY ? LS_BUSY : LS_REORDER);
+    enter(l, r == ROUTE_RINGBACK || r == ROUTE_MODEM || r == ROUTE_VOICE ? LS_RINGBACK : r == ROUTE_BUSY ? LS_BUSY
+             : r == ROUTE_CELL ? LS_CELL : r == ROUTE_PAIR ? LS_LOCKOUT : LS_REORDER);
 }
 
 static void digit(line_t *l, char d, char src)
@@ -128,7 +138,7 @@ static void digit(line_t *l, char d, char src)
     memset(&e, 0, sizeof e);
     e.digit = d;
     e.src = src;
-    if (l->state == LS_VOICE) { e.type = LE_DIGIT; emit(l, &e); return; }      // (for the computer)
+    if (l->state == LS_VOICE || l->state == LS_CELL) { e.type = LE_DIGIT; emit(l, &e); return; }   // (for the other end)
     if (l->state != LS_DIALTONE && l->state != LS_DIGITS) {
         if (l->state != LS_IDLE && l->state != LS_RINGING) { e.type = LE_IGNORED; emit(l, &e); }
         return;
@@ -143,7 +153,7 @@ static void digit(line_t *l, char d, char src)
     if (l->state == LS_DIALTONE) enter(l, LS_DIGITS);
     route_t r;
     const char *what;
-    if (line_plan_match(l->cfg.plan, l->digits, &r, &what) || l->ndig >= (int)sizeof l->digits - 1) route(l);
+    if (line_plan_match(l->cfg.plan, l->digits, &r, &what) || whole(l->digits, l->ndig) || l->ndig >= (int)sizeof l->digits - 1) route(l);
 }
 
 void line_dtmf(line_t *l, char key) { digit(l, key, 'T'); }
@@ -156,7 +166,7 @@ int line_ring(line_t *l, int cycles)
     }
     ring_start(&l->ring, l->now, cycles ? cycles : l->cfg.ring_cycles);
     l->trip_run = 0;
-    l->voice_rings = 0;
+    l->rings_for = LS_ANSWERED;
     enter(l, LS_RINGING);
     return 0;
 }
@@ -164,9 +174,21 @@ int line_ring(line_t *l, int cycles)
 int line_voice_ring(line_t *l, int cycles)
 {
     if (line_ring(l, cycles)) return -1;
-    l->voice_rings = 1;
+    l->rings_for = LS_VOICE;
     return 0;
 }
+
+int line_cell_ring(line_t *l)
+{
+    if (line_ring(l, 0)) return -1;
+    l->ring.cycles = 0;                                 // (till stopped)
+    l->rings_for = LS_CELL;
+    return 0;
+}
+
+void line_cell_stop(line_t *l) { if (l->rings_for == LS_CELL) line_ring_stop(l); }
+
+void line_cell_refuse(line_t *l) { if (l->state == LS_CELL) enter(l, LS_REORDER); }
 
 int line_voice_answer(line_t *l)
 {
@@ -193,7 +215,7 @@ int line_answer(line_t *l)
 
 void line_hangup(line_t *l)
 {
-    if (l->state == LS_DATA || l->state == LS_VOICE) enter(l, LS_LOCKOUT);
+    if (l->state == LS_DATA || l->state == LS_VOICE || l->state == LS_CELL) enter(l, LS_LOCKOUT);
 }
 
 void line_tone_override(line_t *l, int tone)
@@ -226,7 +248,7 @@ static void tick_ringing(line_t *l, int shk)
             e.type = LE_RING_TRIP;
             e.ms = l->now - l->trip_since;
             emit(l, &e);
-            enter(l, l->voice_rings ? LS_VOICE : LS_ANSWERED);
+            enter(l, l->rings_for);
             return;
         }
     } else {
@@ -276,7 +298,7 @@ void line_tick(line_t *l, uint32_t now, int shk)
         e.type = LE_FLASH;
         e.ms = l->hook.break_ms;
         emit(l, &e);
-        enter(l, LS_DIALTONE);
+        if (l->state != LS_CELL) enter(l, LS_DIALTONE);     // (there it's the other call's)
         return;
     case HOOK_DIGIT:
         digit(l, (char)('0' + l->hook.digit), 'P');
