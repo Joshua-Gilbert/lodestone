@@ -33,6 +33,17 @@
 // silently, whenever it likes ("just works").
 extern void BTM_SetPairableMode(uint8_t allow_pairing, uint8_t connect_only_paired);
 
+// What we answer when something pairs.  Bluedroid says we don't need the numbers compared, and a phone that doesn't ask
+// either (an iPhone) then pairs without showing any.  Its API can't change that, so the linker puts this in front
+// (CMakeLists.txt): compare them (bit 0), and keep the pairing (dedicated bonding, 2, if it said so; else general, 4).
+extern void __real_bta_dm_co_io_req(uint8_t *bda, uint8_t *io_cap, uint8_t *oob, uint8_t *auth_req, uint8_t is_orig);
+void __wrap_bta_dm_co_io_req(uint8_t *bda, uint8_t *io_cap, uint8_t *oob, uint8_t *auth_req, uint8_t is_orig)
+{
+    __real_bta_dm_co_io_req(bda, io_cap, oob, auth_req, is_orig);
+    if (!(*auth_req & 6)) *auth_req |= 4;
+    *auth_req |= 1;
+}
+
 typedef enum { BE_LINE, BE_LINK, BE_CALL, BE_SETUP, BE_HELD, BE_AUDIO, BE_CALLER, BE_ERROR, BE_CODE, BE_PAIRED, BE_PAIR,
                BE_FORGET, BE_RINGING } be_type_t;
 typedef struct {

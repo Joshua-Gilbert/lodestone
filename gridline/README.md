@@ -312,7 +312,8 @@ through while Claude speaks till then. The chip runs at 240 MHz for this.
 
 The box is called GRIDLINE. Dial `*28` (or type `bt pair`) and it can be found and paired with for 2 minutes, or until
 something has. The display shows six figures: say yes on the phone or computer only if it shows the same ones. At any other
-time it can't be found and refuses to pair, and it never keeps a pairing where no figures were compared.
+time it can't be found and refuses to pair, and it never keeps a pairing where no figures were compared. Flashing a
+merged image at 0x0 erases the pairings: forget GRIDLINE on the phone too, then pair again.
 
 **A cell phone** sees a hands-free kit, and the line is its extension:
 - It rings, the line rings, with the caller's number on the display. Answer either one.
