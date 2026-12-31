@@ -47,7 +47,7 @@ void __wrap_bta_dm_co_io_req(uint8_t *bda, uint8_t *io_cap, uint8_t *oob, uint8_
 }
 
 typedef enum { BE_LINE, BE_LINK, BE_CALL, BE_SETUP, BE_HELD, BE_AUDIO, BE_CALLER, BE_ERROR, BE_CODE, BE_PAIRED, BE_PAIR,
-               BE_FORGET, BE_RINGING } be_type_t;
+               BE_FORGET, BE_RINGING, BE_NEAR } be_type_t;
 typedef struct {
     be_type_t type;
     int v;
@@ -196,6 +196,7 @@ static void on_gap(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
         }
         post(BE_PAIRED, 1, p->auth_cmpl.bda, (const char *)p->auth_cmpl.device_name);
         break;
+    case ESP_BT_GAP_ACL_CONN_CMPL_STAT_EVT: post(BE_NEAR, 0, NULL, NULL); break;
     default: break;
     }
 }
@@ -355,6 +356,7 @@ static void handle(const be_t *b)
         if (b->v > 0) say("BT paired with %s\n", b->text);
         else say(b->v ? "BT refused a device that can't compare numbers\n" : "BT pairing failed\n");
         if (b->v > 0 && pairing) pair_window(0);
+        t_look = now;
         break;
     case BE_PAIR:
         pair_window(b->v);
@@ -362,6 +364,7 @@ static void handle(const be_t *b)
         break;
     case BE_FORGET: forget(); say("BT forgot every phone and computer\n"); break;
     case BE_RINGING: cell.ring_on = b->v; break;
+    case BE_NEAR: t_look = now; break;  // someone is connecting: ours at the same moment would spoil the phone's
     }
 }
 
