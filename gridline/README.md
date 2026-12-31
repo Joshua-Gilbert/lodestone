@@ -313,12 +313,13 @@ through while Claude speaks till then. The chip runs at 240 MHz for this.
 The box is called GRIDLINE. Dial `*28` (or type `bt pair`) and it can be found and paired with for 2 minutes, or until
 something has. The display shows six figures: say yes on the phone or computer only if it shows the same ones. At any other
 time it can't be found and refuses to pair, and it never keeps a pairing where no figures were compared. Flashing a
-merged image at 0x0 erases the pairings: forget GRIDLINE on the phone too, then pair again.
+merged image at 0x0 erases the pairings: forget GRIDLINE on the phone too, then pair again. `gridline.bin` alone at
+0x10000 keeps them.
 
 **A cell phone** sees a hands-free kit, and the line is its extension:
 - It rings, the line rings, with the caller's number on the display. Answer either one.
 - 9 and a number calls out. Keys pressed during a call go to the far end; a hook flash changes to a waiting call.
-- The box looks for the phone once a minute while it's away. One phone at a time: the last one paired.
+- The box looks for the phone once a minute while it's away (every 15 s at first after power-up). One phone at a time: the last one paired.
 - A call made or answered on the cell phone stays there. Dial 9 alone to bring it to the line.
 - The sound is 8 kHz (CVSD). `linecore/jbuf.c` takes up the difference between the phone's clock and the codec's.
 

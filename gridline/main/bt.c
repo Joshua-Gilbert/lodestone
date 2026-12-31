@@ -27,7 +27,9 @@
 #define NAME "GRIDLINE"
 #define SPP_CHANNEL 5                   // claude-link's rfcomm.py connects to it by number
 #define PAIR_MS 120000
-#define REDIAL_MS 60000                 // how often we look for the cell phone while it's away
+#define REDIAL_MS 60000                 // how often we look for the cell phone while it's away ...
+#define REDIAL_SOON_MS 15000            // ... and in the first minutes after power-up
+#define SOON_MS 180000
 
 // Bluedroid's own switch, which its public API leaves on: without it a device that says it can't show a number pairs
 // silently, whenever it likes ("just works").
@@ -168,7 +170,7 @@ static void pair_window(int on)
 {
     pairing = on;
     t_pair = now_ms();
-    BTM_SetPairableMode(on, !on);
+    BTM_SetPairableMode(on, 0);         // (its "only paired" refuses pairings loaded at power-up; our services want one anyway)
     esp_bt_gap_set_scan_mode(ESP_BT_CONNECTABLE, on ? ESP_BT_GENERAL_DISCOVERABLE : ESP_BT_NON_DISCOVERABLE);
     portENTER_CRITICAL(&mux);
     st.pairing = (uint8_t)on;
@@ -367,14 +369,15 @@ static void bt_task(void *arg)
 {
     be_t b;
     t_pair = now_ms() - PAIR_MS - 1;
-    t_look = now_ms() - REDIAL_MS + 5000;
+    uint32_t t0 = now_ms();
+    t_look = t0 - REDIAL_SOON_MS + 5000;
     for (;;) {
         if (xQueueReceive(bt_q, &b, pdMS_TO_TICKS(20)) == pdTRUE) handle(&b);
         uint32_t now = now_ms();
         cell_tick(&cell, now);
         cell_link_up = cell.link;
         if (pairing && now - t_pair > PAIR_MS) { pair_window(0); say("BT pairing off: nothing paired\n"); }
-        if (have_bda && !cell.link && !pairing && cell.line == LS_IDLE && now - t_look > REDIAL_MS) {
+        if (have_bda && !cell.link && !pairing && cell.line == LS_IDLE && now - t_look > (now - t0 < SOON_MS ? REDIAL_SOON_MS : REDIAL_MS)) {
             t_look = now;
             esp_hf_client_connect(cell_bda);
         }
@@ -434,7 +437,7 @@ static const char *bring_up(void)
     esp_bt_controller_config_t c = BT_CONTROLLER_INIT_CONFIG_DEFAULT();
     if (esp_bt_controller_init(&c) != ESP_OK || esp_bt_controller_enable(ESP_BT_MODE_CLASSIC_BT) != ESP_OK) return "the radio didn't start";
     if (esp_bluedroid_init() != ESP_OK || esp_bluedroid_enable() != ESP_OK) return "the stack didn't start";
-    BTM_SetPairableMode(0, 1);
+    BTM_SetPairableMode(0, 0);
     jb_init(&down, 240);
     jb_init(&up, 240);
     spp_rx = xStreamBufferCreate(4096, 1);
