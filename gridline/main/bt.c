@@ -205,6 +205,9 @@ static void on_gap(esp_bt_gap_cb_event_t ev, esp_bt_gap_cb_param_t *p)
 
 static jbuf_t down, up;                 // its sound to the line, and the line's to it
 static volatile int sound;
+static volatile int owed;               // bytes to send: as many as came, so the phone's clock sets the pace
+static volatile uint32_t came, went;    // packets, this call
+static volatile int loud_in, loud_out;  // peaks since 'cell' last asked
 
 static void hf_in(const uint8_t *b, uint32_t n)
 {
@@ -212,16 +215,24 @@ static void hf_in(const uint8_t *b, uint32_t n)
     int m = (int)(n / 2) > 120 ? 120 : (int)(n / 2);
     memcpy(x, b, (size_t)m * 2);
     jb_put(&down, x, m);
+    for (int k = 0; k < m; k++) if (abs(x[k]) > loud_in) loud_in = abs(x[k]);
+    came++;
+    owed = owed + (int)n > 960 ? 960 : owed + (int)n;
     esp_hf_client_outgoing_data_ready();
 }
 
+// The stack calls this over and over, a packet's memory each time, till it gets less than it asked for.
 static uint32_t hf_out(uint8_t *b, uint32_t n)
 {
+    if (!n || owed < (int)n) return 0;
+    owed -= (int)n;
+    went++;
     int16_t x[120];
     int m = (int)(n / 2) > 120 ? 120 : (int)(n / 2);
     memset(b, 0, n);
     jb_get(&up, x, m);
     memcpy(b, x, (size_t)m * 2);
+    for (int k = 0; k < m; k++) if (abs(x[k]) > loud_out) loud_out = abs(x[k]);
     return n;
 }
 
@@ -262,6 +273,8 @@ static void on_hf(esp_hf_client_cb_event_t ev, esp_hf_client_cb_param_t *p)
         break;
     case ESP_HF_CLIENT_AUDIO_STATE_EVT:
         if (p->audio_stat.state == ESP_HF_CLIENT_AUDIO_STATE_CONNECTED) {
+            owed = 0;
+            came = went = 0;
             sound = 1;
             esp_hf_client_register_data_callback(hf_in, hf_out);
             post(BE_AUDIO, 1, NULL, NULL);
@@ -340,7 +353,10 @@ static void handle(const be_t *b)
         if (cell.setup != SETUP_INCOMING) cell.caller[0] = 0;
         break;
     case BE_HELD: cell.held = b->v != 0; break;
-    case BE_AUDIO: cell.audio = b->v; break;
+    case BE_AUDIO:
+        if (b->v != cell.audio) say("CELL sound %s\n", b->v ? "here" : "gone");
+        cell.audio = b->v;
+        break;
     case BE_CALLER:
         if (strcmp(cell.caller, b->text)) say("CELL call from %s\n", b->text);
         strlcpy(cell.caller, b->text, sizeof cell.caller);
@@ -427,6 +443,9 @@ void cell_command(char *arg, char *arg2, void (*out)(const char *fmt, ...))
     out("cell calls: ring %s, hear %+d dB, talk %+d dB; phone %s, call %d, setup %d, sound %s; clocks: %u and %u slips, %u and %u gaps\n",
         set.ring ? "on" : "off", set.to_line, set.to_cell, cell.link ? "connected" : "not connected", cell.call, cell.setup,
         sound ? "here" : "not here", (unsigned)down.slips, (unsigned)up.slips, (unsigned)down.gaps, (unsigned)up.gaps);
+    out("packets: %u from the phone, peak %d; %u to it, peak %d; %u bytes of memory free\n", (unsigned)came, loud_in, (unsigned)went, loud_out,
+        (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+    loud_in = loud_out = 0;
 }
 
 static const char *bring_up(void)
