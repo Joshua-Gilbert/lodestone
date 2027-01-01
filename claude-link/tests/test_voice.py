@@ -214,7 +214,7 @@ def test_callback_and_goodbye():
 
 def test_hello_is_not_a_question():
     b = Bench(['who is this'], [reply(('text', "It's Claude, about the oven."))])
-    b.box.lifts = True; b.phone.state = 'idle'; b.desk.add('the oven')
+    b.box.lifts = True; b.desk.add('the oven')
     b.until(lambda: b.box.state == 'voice'); b.talk(0.4); b.until(lambda: any(x != 255 for x in b.box.played)); b.quiet()
     assert b.api.calls == 1 and not any('heard' in l for l in b.logs), b.logs; b.close()
 
@@ -223,7 +223,7 @@ def test_unanswered_then_told():
     b = Bench([], [reply(('text', "It's Claude. The rail fell."))] * 3 + [reply(('text', 'I rang about the rail.'))])
     was = desk.AGAIN; desk.AGAIN = 0
     try:
-        b.phone.state = 'idle'; b.desk.add('the rail fell', urgent=True, why='alarm'); b.until(lambda: 'missed' in b.box.commands, 20)
+        b.desk.add('the rail fell', urgent=True, why='alarm'); b.until(lambda: 'missed' in b.box.commands, 20)
     finally: desk.AGAIN = was
     assert b.box.commands.count('ring 5') == 3 and 'An alarm they set went off' in b.api.requests[0]['messages'][0]['content']
     assert "didn't answer 2 earlier tries" in b.api.requests[2]['messages'][0]['content']
@@ -233,7 +233,7 @@ def test_unanswered_then_told():
 
 
 def test_claude_away_the_message_still_rings():
-    b = Bench([], []); b.api.messages.stream = lambda **k: 1 / 0; b.box.lifts = True; b.phone.state = 'idle'
+    b = Bench([], []); b.api.messages.stream = lambda **k: 1 / 0; b.box.lifts = True
     b.desk.add('The build finished.'); b.until(lambda: "Hello, it's Claude. The build finished." in b.speak.said)
     b.until(lambda: b.box.state == 'voice'); b.close()
 
