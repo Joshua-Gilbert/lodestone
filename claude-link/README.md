@@ -350,8 +350,10 @@ sudo systemctl enable --now gridvoice      # to leave it running
 ```
 
 - **Settings:** `[voice]` in `config.toml`. It uses the API key if there is one, else Claude Code on your plan.
-- **The port:** gridvoice needs GRIDLINE's port to itself, so gridlink can't use `--bridge gridline` meanwhile, and
-  the GRiD's calls to 300 ring unanswered. gridlink on the GPIB bridge isn't affected.
+- **The modem, too:** gridvoice has GRIDLINE's port, and passes the modem's side of it to a gridlink started with
+  `--bridge gridline --port gridvoice`. `sudo systemctl enable --now gridlink-modem` leaves one running, beside the one on
+  the GPIB bridge. 252 and 300 then both work, one call at a time. With no such gridlink, 300 is busy. It needs the
+  firmware that says `GRIDLINE voice 2` in gridvoice's log.
 - **Hearing and speaking** run on the Pi (Moonshine and Piper). Claude gets the text, not the sound.
 - **Readings** go through gridlink, so the GRiD must be running `CLAUDE /T`, and only the addresses in
   `[permissions] measure` can be asked. It can't change a setting, run a program or write a file.
@@ -370,7 +372,7 @@ exit
 ```
 
 With `port = "auto"` gridvoice uses the cable when it's there and Bluetooth when it isn't; `port = "bluetooth"` never uses
-the cable. For the GRiD's calls to 300: `gridlink --bridge gridline --port bluetooth`. The venv must be made with the
+the cable. For the GRiD's calls to 300 without gridvoice: `gridlink --bridge gridline --port bluetooth`. The venv must be made with the
 system's Python (`/usr/bin/python3 -m venv venv`), which knows Bluetooth; some others don't.
 
 ### Claude ringing you

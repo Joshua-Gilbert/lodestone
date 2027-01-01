@@ -70,7 +70,7 @@ typedef struct {
 typedef void (*line_emit_fn)(void *ctx, const line_event_t *e);
 
 typedef struct {
-    int modem_rings;                // the modem answers after this many rings (0: never by itself)
+    int modem_rings;                // the modem answers after this many rings (0: never by itself; -1: nobody wants its calls, so 300 is busy)
     int fr_rest;                    // F/R level at rest (the KS0835F's normal polarity)
     uint16_t ringtrip_ms;           // SHK high this long while ringing: answered
     uint32_t dialtone_ms;           // dial tone with no digit: then reorder

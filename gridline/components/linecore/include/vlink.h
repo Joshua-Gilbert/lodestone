@@ -5,8 +5,10 @@
 //
 // to the computer:  'H' hello, text          'A' 20 ms of the line: how much of the computer's audio is still waiting
 //                   'E' an event, text           (2 bytes, high first), then 160 bytes of u-law at 8 kHz
+//                   'M' the modem's port's bytes (hayes.h), as if it had the serial port to itself (from voice 2 on)
 // from it:          'P' still here           'A' u-law to play, any length
 //                   'F' forget what's waiting    'C' a command, text
+//                   'M' bytes for the modem's port
 //
 // The box keeps time: the computer watches the count in 'A' and stays a few hundred ms ahead.
 #pragma once

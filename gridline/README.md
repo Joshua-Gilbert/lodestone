@@ -25,7 +25,7 @@ after a 4 s gap.
 
 | Number | Gets |
 |---|---|
-| 300 | one ring, then the modem answers |
+| 300 | one ring, then the modem answers; busy while `gridvoice` has the port and no gridlink has the modem |
 | 252 ("CLA") | Claude, when `gridvoice` has the port; else ringback |
 | 201 | busy (not in the spec: the line's own number from `docs/serial-link.md`, kept so X4 has a busy to find) |
 | 9 + number | an outside call through the cell phone. A whole US number goes at once, others after the gap |
@@ -301,7 +301,8 @@ because their first frame takes 5.8 s to send.
 ## Claude's voice
 
 `gridvoice` types `voice` at the console; from then on the port carries frames (`linecore/include/vlink.h`): u-law at
-8 kHz each way, the line's events, and `answer`, `ring` and `hangup`. 115200 baud is enough: a call takes about 8.4 KB/s
+8 kHz each way, the line's events, and `answer`, `ring` and `hangup`; and the modem's port, so gridlink can serve calls to
+300 through gridvoice (`claude-link/README.md`, "On the telephone"). 115200 baud is enough: a call takes about 8.4 KB/s
 of its 11.5.
 
 The box takes Claude's own voice out of what the line sends back (`linecore/aec.c`), so it can be interrupted without

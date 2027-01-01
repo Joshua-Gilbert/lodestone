@@ -227,15 +227,25 @@ static int shown_n;
 
 static uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
+static void vsend(uint8_t type, const void *d, int n)
+{
+    uint8_t f[VL_FRAME];
+    raw(f, (size_t)vl_build(f, type, d, n));
+}
+
+// The modem's words and its caller's bytes: in the voice link's frames, or alone on the port.
+static void modem_out(const void *d, int n) { if (voice_port) vsend('M', d, n); else raw(d, (size_t)n); }
+
 static void on_hayes(void *ctx, const hayes_act_t *a)
 {
     switch (a->type) {
-    case HA_OUT: raw(a->data, (size_t)a->n); break;
+    case HA_OUT: modem_out(a->data, a->n); break;
     case HA_LINE: xStreamBufferSend(to_line, a->data, (size_t)a->n, 0); break;
     case HA_ANSWER: send(CMD_ANSWER, 0); break;
-    case HA_HANGUP: send(CMD_HANGUP, 0); break;
+    case HA_HANGUP: if (!voice_port || modem_on) send(CMD_HANGUP, 0); break;       // (not Claude's call)
     case HA_S0: send(CMD_RINGS, a->n); break;
     case HA_CONSOLE:
+        if (voice_port) break;
         port_quiet = 0;
         esp_log_level_set("*", ESP_LOG_INFO);
         esp_log_level_set("i2s_common", ESP_LOG_WARN);
@@ -263,22 +273,17 @@ static void to_computer(const char *line)
 static vl_rx_t vrx;
 static uint32_t t_host;                 // its last frame
 
-static void vsend(uint8_t type, const void *d, int n)
-{
-    uint8_t f[VL_FRAME];
-    raw(f, (size_t)vl_build(f, type, d, n));
-}
-
 static void vevent(const char *s) { vsend('E', s, (int)strlen(s)); }
 
 static void voice_start(void)
 {
-    static const char hello[] = "GRIDLINE voice 1";
+    static const char hello[] = "GRIDLINE voice 2";
     port_quiet = 1;
     esp_log_level_set("*", ESP_LOG_NONE);
     memset(&vrx, 0, sizeof vrx);
     t_host = now_ms();
-    send(CMD_RINGS, 0);                 // (nobody has the modem's bytes meanwhile)
+    hayes_init(&hayes, on_hayes, NULL);
+    send(CMD_RINGS, -1);                // 300 is busy till somebody sets the modem up, in 'M' frames
     voice_port = 1;
     vsend('H', hello, sizeof hello - 1);
 }
@@ -303,6 +308,8 @@ static void on_host(void *ctx, uint8_t type, const uint8_t *d, int n)
     } else if (type == 'F') {
         voice_flush = 1;
         for (int k = 0; k < 5 && voice_flush; k++) vTaskDelay(pdMS_TO_TICKS(10));    // (the audio task empties it)
+    } else if (type == 'M') {
+        hayes_input(&hayes, now_ms(), d, n);
     } else if (type == 'C') {
         char c[32];
         int m = n < (int)sizeof c - 1 ? n : (int)sizeof c - 1;
@@ -311,6 +318,11 @@ static void on_host(void *ctx, uint8_t type, const uint8_t *d, int n)
         if (!strcmp(c, "answer")) send(CMD_VOICE_ANSWER, 0);
         else if (!strcmp(c, "hangup")) send(CMD_HANGUP, 0);
         else if (!strcmp(c, "missed")) missed_call = 1;
+        else if (!strcmp(c, "nomodem")) {                   // whoever had the modem went
+            send(CMD_RINGS, -1);
+            if (modem_on) send(CMD_HANGUP, 0);
+            hayes_init(&hayes, on_hayes, NULL);
+        }
         else if (!strcmp(c, "stop")) send(CMD_STOP, 0);
         else if (!strncmp(c, "ring", 4)) send(CMD_VOICE_RING, atoi(c + 4));
         else if (!strcmp(c, "status")) {
@@ -389,7 +401,7 @@ static void from_call(void)
     size_t n;
     while ((n = xStreamBufferReceive(from_line, b, sizeof b, 0)) > 0) {
         if (port_quiet) {
-            if (hayes.online) raw(b, n);
+            if (hayes.online) modem_out(b, (int)n);
             continue;
         }
         t_last = now_ms();
@@ -404,7 +416,6 @@ static void from_call(void)
 static void call_event(const dte_ev_t *d)
 {
     if (d->type == DE_LINE) { if (voice_port) line_did(&d->e); return; }
-    if (voice_port) return;
     if (port_quiet) {
         switch (d->type) {
         case DE_RING: hayes_ring(&hayes); break;
@@ -477,15 +488,12 @@ static void port_task(void *arg)
         uart_get_buffered_data_len(PORT, &have);
         n = uart_read_bytes(PORT, b, have > sizeof b ? sizeof b : have ? have : n ? 0 : 1, n ? 0 : pdMS_TO_TICKS(10));
         if (n > 0) from_port(0, b, n);
-        if (voice_port) {
-            voice_audio();
-            if (now_ms() - t_host > 3000) voice_stop();
-        } else {
-            if (port_quiet) hayes_tick(&hayes, now_ms());
-            from_call();                                    // the bytes first, then what ended the call
-        }
+        if (voice_port && now_ms() - t_host > 3000) voice_stop();
+        if (port_quiet) hayes_tick(&hayes, now_ms());
+        if (voice_port && voice_on) voice_audio();
+        else from_call();                                   // the bytes first, then what ended the call
         while (xQueueReceive(dte_q, &d, 0) == pdTRUE) {
-            if (!voice_port) from_call();
+            if (!(voice_port && voice_on)) from_call();
             call_event(&d);
         }
         bt_port_pump();

@@ -49,6 +49,7 @@ def main(argv=None):
         return
     if not os.path.exists(speech.local(cfg.models, speech.VAD)): sys.exit('No speech models yet: run python -m gridvoice --setup')
     from .call import Phone
+    from .modem import Modem
     from .port import Port
     from . import brain, desk as desk_, phone_mcp
     from gridlink import mcp
@@ -66,6 +67,7 @@ def main(argv=None):
     how = cfg.brain if cfg.brain != 'auto' else 'api' if cfg.api_key else 'plan'
     log('Claude by %s, %s; dial 252' % ('the API' if how == 'api' else 'Claude Code', cfg.voice_model))
     signal.signal(signal.SIGTERM, lambda *x: (_ for _ in ()).throw(KeyboardInterrupt()))
+    Modem(port, log).start()
     threading.Thread(target=port.run, daemon=True).start()
     try: phone.run()
     except KeyboardInterrupt: port.stop.set(); log('stopped')

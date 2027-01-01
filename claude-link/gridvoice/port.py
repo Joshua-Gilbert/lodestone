@@ -73,6 +73,7 @@ class Port:
     def __init__(s, path, on_audio, on_event, log=print, ser=None):
         s.path, s.on_audio, s.on_event, s.log = path, on_audio, on_event, log
         s.where = path; s.said = None; s.ser = ser; s.up = False; s.lock = threading.Lock(); s.stop = threading.Event()
+        s.modem = None; s.has_modem = False     # (modem.py's; whether this box's firmware can share it)
 
     def _open(s):
         import serial
@@ -104,12 +105,16 @@ class Port:
                 s._serve()
             except OSError as e:                # (serial's own errors are OSErrors)
                 if str(e) != s.said: s.said = str(e); s.log('GRIDLINE: %s' % e)     # (once, not every 3 s)
-            if s.up: s.up = False; s.on_event('state gone')
+            if s.up: s._gone()
             if not own: return
             try: s.ser and s.ser.close()
             except OSError: pass
             s.ser = None
             s.stop.wait(3)
+
+    def _gone(s):
+        s.up = False; s.on_event('state gone')
+        if s.modem: s.modem.reset()
 
     def _serve(s):
         P = Parser(); asked = pinged = heard = 0.0; told = False
@@ -119,13 +124,16 @@ class Port:
             for kind, data in P.feed(d):
                 heard = now
                 if kind == 'H':
-                    s.up = True; told = False; s.log('GRIDLINE: %s' % data.decode('latin1')); s.on_event('hello')
+                    if s.modem: s.modem.reset()
+                    hello = data.decode('latin1'); s.has_modem = hello.split()[-1:] not in ([], ['1'])
+                    s.up = True; told = False; s.log('GRIDLINE: %s' % hello); s.on_event('hello')
                 elif not s.up: continue
                 elif kind == 'A' and len(data) > 2:
                     s.on_audio(from_ulaw(data[2:]), struct.unpack('>H', data[:2])[0])
                 elif kind == 'E': s.on_event(data.decode('latin1'))
+                elif kind == 'M' and s.modem: s.modem.heard(data)
             if s.up and now - heard > 5:
-                s.log('GRIDLINE stopped answering'); s.up = False; s.on_event('state gone')
+                s.log('GRIDLINE stopped answering'); s._gone()
             if s.up:
                 if now - pinged > 1: pinged = now; s.send('P'); s.command('status')
             elif now - asked > 2:

@@ -70,7 +70,8 @@ static void on_event(void *ctx, const line_event_t *e)
     if (voice_port) {
         dte_ev_t d = {.type = DE_LINE, .e = *e};
         xQueueSend(dte_q, &d, 0);
-    } else if (e->type == LE_CALL && e->route == ROUTE_MODEM) {
+    }
+    if (e->type == LE_CALL && e->route == ROUTE_MODEM) {
         dte_ev_t d = {.type = DE_RING, .n = e->n};
         xQueueSend(dte_q, &d, 0);
     }

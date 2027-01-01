@@ -4,8 +4,8 @@ import os, sys, tempfile, threading, time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 import numpy as np
 import json, subprocess
-from gridlink import mcp
-from gridvoice import brain, call, desk, phone_mcp, port
+from gridlink import mcp, wireless
+from gridvoice import brain, call, desk, modem, phone_mcp, port
 from gridvoice.config import Config
 from fake_anthropic import FakeAnthropic, reply
 
@@ -15,7 +15,7 @@ class Box:
     def __init__(s):
         s.P = port.Parser(); s.out = bytearray(); s.wait = bytearray(); s.state = 'idle'; s.voice = False
         s.lock = threading.Lock(); s.commands = []; s.played = bytearray(); s.most = 0; s.gaps = 0; s.mic = None
-        s.flushes = 0; s.t = time.monotonic(); s.lifts = False
+        s.flushes = 0; s.t = time.monotonic(); s.lifts = False; s.hello = b'GRIDLINE voice 2'; s.modem = bytearray()
 
     in_waiting = property(lambda s: len(s.out))
 
@@ -39,10 +39,11 @@ class Box:
     def write(s, b):
         with s.lock:
             if not s.voice:
-                if b.endswith(b'voice\r'): s.voice = True; s.t = time.monotonic(); s.put('H', b'GRIDLINE voice 1')
+                if b.endswith(b'voice\r'): s.voice = True; s.t = time.monotonic(); s.put('H', s.hello)
                 return
             for k, d in s.P.feed(b):
                 if k == 'A' and s.state == 'voice': s.wait += d; s.most = max(s.most, len(s.wait))
+                elif k == 'M': s.modem += d
                 elif k == 'F': s.wait.clear(); s.flushes += 1
                 elif k == 'C' and d == b'status': s.event('status erle 20')
                 elif k == 'C':
@@ -165,6 +166,32 @@ def test_wireless():
     except OSError: pass
     else: raise AssertionError('a dead link read as silence')
     p.close()
+
+
+def test_modem_shared():
+    """gridlink's end of the modem: refused by older firmware, one at a time, and dropped when the box starts again."""
+    b = Bench([], [])
+    try:
+        m = modem.Modem(b.port, b.log, b.dir.name + '/modem.sock').start()
+        def gone(k):
+            b.until(lambda: m.c is None or k is not m.c)
+            try:
+                for _ in range(50): k.read(1)
+            except OSError: return True
+        b.port.has_modem = False
+        assert gone(wireless.open_shared(m.path)) and not b.box.modem
+        b.port.has_modem = True
+        k = wireless.open_shared(m.path); k.write(b'ATZ\r'); b.until(lambda: b.box.modem == b'ATZ\r')
+        with b.box.lock: b.box.put('M', b'\r\nOK\r\n')
+        b.until(lambda: k.in_waiting == 6); assert k.read(64) == b'\r\nOK\r\n'
+        other = wireless.open_shared(m.path, 0.2)
+        try: other.read(1); assert False, 'a second gridlink had the modem'
+        except OSError: pass
+        k.close(); b.until(lambda: 'nomodem' in b.box.commands and m.c is None)
+        k = wireless.open_shared(m.path); b.until(lambda: m.c)
+        with b.box.lock: b.box.put('H', b.box.hello)
+        b.until(lambda: m.c is None); assert gone(k)
+    finally: b.close()
 
 
 def test_call_and_answer():

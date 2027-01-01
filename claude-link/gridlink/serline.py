@@ -9,14 +9,15 @@ ModemLink    a USB modem the GRiD dials (--bridge modem): its internal 2400-baud
              Grandstream HT802 and Asterisk (docs/serial-link.md).  The modem answers by itself (ATS0=1); when the
              carrier goes, it is set up again for the next call.
 GridlineLink the same over GRIDLINE's USB port (--bridge gridline; gridline/): the phone line and the answering modem
-             in one box.  Its port has no carrier-detect line, and DTR and RTS reset it.
+             in one box.  Its port has no carrier-detect line, and DTR and RTS reset it.  With --port gridvoice a
+             running gridvoice has the port, and passes the modem's side on.
 
 Each frame to the GRiD is kept to about a second on the line (frame_limit), so a 2400-baud link answers within
 CLAUDE.COM's 2 s and the GRiD isn't held for long by one read.
 """
 import time
 from . import glp
-from .wireless import is_wireless, open_wireless
+from .wireless import is_wireless, open_shared, open_wireless
 from .link import PortKeeper, _close
 
 FRAME_MAX = 3340 + glp.OVERHEAD                 # CLAUDE 1.6's RXPAY, as the Pico bridge's
@@ -204,6 +205,8 @@ class GridlineLink(ModemLink):
             ser = s.opener(s.port)
         elif is_wireless(s.port):
             ser = open_wireless(s.port, 0.05)
+        elif s.port == 'gridvoice':
+            ser = open_shared(timeout=0.05)
         else:
             import serial
             ser = serial.Serial()
