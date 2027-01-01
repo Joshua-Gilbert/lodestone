@@ -21,6 +21,7 @@
 #include "hayes.h"
 #include "lcd.h"
 #include "modem.h"
+#include "store.h"
 #include "tonegen.h"
 
 static const char *HELP =
@@ -31,7 +32,7 @@ static const char *HELP =
     "  tone NAME         send dial|ringback|busy|reorder|mw|off regardless of state; 'tone auto' gives it back\n"
     "  dial DIGITS       act as if DIGITS were dialed (DTMF), to try the dial plan without a phone\n"
     "  level [n]         line-in level and the DTMF receiver's last block, once a second for n s (default 5)\n"
-    "  vol N             codec output volume 0-33 (30 = 0 dB, 1.5 dB steps)\n"
+    "  vol N             codec output volume 0-33 (30 = 0 dB, 1.5 dB steps; kept)\n"
     "  trim N            raise dial/ringback/busy/reorder by N dB, 0-9 (the milliwatt stays at 0 dBm0)\n"
     "  busy N            raise busy and reorder by N dB more, 0-11 (11: as loud as dial tone)\n"
     "  modem [N]         answer 300 after N rings, 0-9 (0: only 'answer'); alone: how the call stands\n"
@@ -127,8 +128,14 @@ static void run(char *line)
     } else if (!strcmp(cmd, "level")) {
         level_secs = arg ? atoi(arg) : 5;
     } else if (!strcmp(cmd, "vol")) {
-        if (!arg) out("vol 0-33\n");
-        else out("vol %d: %s\n", atoi(arg), es8388_set_out_volume(atoi(arg)) == ESP_OK ? "ok" : "codec didn't answer");
+        if (!arg) out("vol %d (0-33)\n", out_volume);
+        else {
+            int v = atoi(arg);
+            int8_t n = (int8_t)(v < 0 ? 0 : v > 33 ? 33 : v);
+            int ok = es8388_set_out_volume(n) == ESP_OK;
+            if (ok) { out_volume = n; keep("vol", &n, sizeof n); }
+            out("vol %d: %s\n", n, ok ? "ok" : "codec didn't answer");
+        }
     } else if (!strcmp(cmd, "trim")) {
         if (!arg) out("trim %d dB (0-9)\n", tone_trim);
         else {

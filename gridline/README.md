@@ -245,7 +245,7 @@ under the address and undefined-behaviour sanitizers:
 | `tone NAME` | send `dial`, `ringback`, `busy`, `reorder`, `mw` (1004 Hz, 0 dBm0) or `off` whatever the state; `tone auto` hands it back |
 | `dial DIGITS` | as if DIGITS were dialed (off-hook first) |
 | `level [n]` | line-in level and the DTMF receiver's last block, once a second for n s |
-| `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps; 33 by default) |
+| `vol N` | codec output 0–33 (30 = 0 dB, 1.5 dB steps; 24 by default; kept). It is the level of everything sent to the line, the modem's carrier too |
 | `trim N` | raise dial, ringback, busy and reorder by N dB, 0–9 (9 by default); the milliwatt isn't raised |
 | `busy N` | raise busy and reorder by N dB more, 0–11 (11 by default: as loud as dial tone, so the GRiD's modem hears them) |
 | `modem [N]` | answer 300 after N rings, 0–9 (0: only on `answer`); alone, how the call stands |
@@ -349,9 +349,9 @@ of the 1.5 MB program partition.
 1. Power up with the console open. The banner shows the board variant, the pins and `ES8388 found`.
 2. **Dial tone:** lift the handset. You should get `HOOK off` and hear dial tone. Hang up: `HOOK on` follows after
    0.6 s.
-3. **Level:** off-hook, run `tone mw` and measure TIP–RING on the DVM's AC volts (it floats and ignores the
+3. **Level:** off-hook, run `vol 33` and `tone mw` and measure TIP–RING on the DVM's AC volts (it floats and ignores the
    line's DC; a single scope probe to ground mostly shows DC and the converter's common-mode noise). Expect about
-   0.4 V rms at `vol 33`. Then `tone auto`, and set `trim` (0–9 dB, 9 by default) until dial tone sounds right in
+   0.4 V rms. Then `vol 24`, `tone auto`, and set `trim` (0–9 dB, 9 by default) until dial tone sounds right in
    the 2500.
 4. **DTMF:** dial `201` on the keypad. The console shows `DIGIT 2 (DTMF)`, `DIGIT 0`, `DIGIT 1`, then
    `NUMBER 201 -> busy`, and you hear busy at 0.5 s on, 0.5 s off. Run `level 5` while holding a key: the row and

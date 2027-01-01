@@ -21,8 +21,7 @@
 #include "freertos/task.h"
 #include "gridline.h"
 #include "jbuf.h"
-#include "nvs.h"
-#include "nvs_flash.h"
+#include "store.h"
 
 #define NAME "GRIDLINE"
 #define SPP_CHANNEL 5                   // claude-link's rfcomm.py connects to it by number
@@ -86,27 +85,6 @@ void bt_line(const line_event_t *e)
     b.type = BE_LINE;
     b.e = *e;
     xQueueSend(bt_q, &b, 0);
-}
-
-// ---- what's kept through a power cut ----
-
-static void keep(const char *key, const void *d, size_t n)
-{
-    nvs_handle_t h;
-    if (nvs_open("gridline", NVS_READWRITE, &h) != ESP_OK) return;
-    if (d) nvs_set_blob(h, key, d, n); else nvs_erase_key(h, key);
-    nvs_commit(h);
-    nvs_close(h);
-}
-
-static int kept(const char *key, void *d, size_t n)
-{
-    nvs_handle_t h;
-    size_t m = n;
-    if (nvs_open("gridline", NVS_READONLY, &h) != ESP_OK) return 0;
-    int ok = nvs_get_blob(h, key, d, &m) == ESP_OK && m == n;
-    nvs_close(h);
-    return ok;
 }
 
 // ---- the serial port ----
@@ -450,9 +428,7 @@ void cell_command(char *arg, char *arg2, void (*out)(const char *fmt, ...))
 
 static const char *bring_up(void)
 {
-    esp_err_t r = nvs_flash_init();
-    if (r == ESP_ERR_NVS_NO_FREE_PAGES || r == ESP_ERR_NVS_NEW_VERSION_FOUND) { nvs_flash_erase(); r = nvs_flash_init(); }
-    if (r != ESP_OK) return "no storage for pairings";
+    if (store_start() != ESP_OK) return "no storage for pairings";
     have_bda = kept("cell", cell_bda, 6);
     kept("cellset", &set, sizeof set);
     apply();
