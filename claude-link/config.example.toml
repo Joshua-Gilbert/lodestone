@@ -40,6 +40,7 @@ speak = "en_US-ryan-medium"  # or en_US-joe-medium, en_US-lessac-medium, en_US-h
 hear = "moonshine"           # or whisper-base, whisper-small (better with odd words, slower); --setup after a change
 volume = 1.0                 # 0.05 to 2; above 1 it starts to sound harsh
 # greeting = "Hello, this is Claude."
+bench = true                 # it may pass work to the Claude Code session on the GRiD, and knows what was said there
 # (quiet hours, alarms and the like: just ask Claude, on the phone or in Claude Code)
 
 [web]                        # CLAUDE /W: Firefox on this Pi, shown as text (gridfox)

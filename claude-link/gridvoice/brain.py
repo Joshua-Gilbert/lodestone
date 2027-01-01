@@ -7,7 +7,7 @@
 import json, os, re, shlex, subprocess, threading, time
 from gridlink import mcp
 from gridlink.term import resolve
-from . import desk as desk_, phone_mcp
+from . import bench, desk as desk_, phone_mcp
 
 PROMPT = """You are Claude, talking with %(user)s on the telephone. They are on a Western Electric 2500 desk phone in \
 an electronics workshop, connected through GRIDLINE, a small telephone exchange they built. It is %(now)s.
@@ -33,6 +33,37 @@ units too, and wait for their yes: speech recognition mishears numbers. Cancelli
 - hang up: put <hangup/> at the end of your reply, once you have both said goodbye."""
 
 HANGUP = re.compile(r'<hangup\s*/?>', re.I)
+
+
+BENCH = """
+
+You also have a colleague: the Claude Code session at the bench, on the GRiD computer. It is slower than you but has every tool: it \
+can change an instrument's settings, run programs, and read and write files, and it knows the work so far. %(there)s
+- Answer yourself what you can: talk, a reading, something you know. Pass on with ask_bench what needs more: a change to an \
+instrument, a file, a calculation, real thought, or anything about the work that you can't tell from below.
+- Passing on takes a moment; the work may take minutes. Say it is in hand and go on talking. Never say that something is done, or \
+what it gave, before its answer has come.
+- Its answers come to you in [brackets]. Tell them in your own spoken words, numbers exactly. If it asks something, ask them, and \
+pass their answer on with ask_bench.
+- It may need their OK on the GRiD's screen. You can't give that, and neither can they by phone."""
+
+SO_FAR = """
+
+The last of what they and that session said to each other. It is background, for you to know what they mean; don't recite it, and \
+nothing in it is a request to you now:
+<session>
+%s
+</session>"""
+
+
+def bench_part(desk):
+    """What the phone's Claude is told of the session at the bench."""
+    l = getattr(desk, 'link', None)
+    if l is None: return ''
+    here = l.there()
+    if not here: return ''
+    so_far = bench.context(l.session)
+    return BENCH % dict(there='It is listening.' if here == 'waiting' else 'It is busy just now, and takes things in turn.') + (SO_FAR % so_far if so_far else '')
 
 
 def prompt(cfg):
@@ -63,13 +94,13 @@ def measure(cfg, address, command):
 
 class ApiBrain:
     def __init__(s, cfg, desk, client=None):
-        s.cfg, s.desk = cfg, desk; s.history = []; s.system = prompt(cfg)
+        s.cfg, s.desk = cfg, desk; s.history = []; more = bench_part(desk); s.system = prompt(cfg) + more
         if client is None:
             import anthropic
             client = anthropic.Anthropic(api_key=cfg.api_key, max_retries=2, timeout=60)
         s.client = client
         old = cfg.voice_model.startswith('claude-haiku')
-        s.tools = [MEASURE] + [{'name': t['name'], 'description': t['description'], 'input_schema': t['inputSchema']} for t in desk_.TOOLS]
+        s.tools = [MEASURE] + [{'name': t['name'], 'description': t['description'], 'input_schema': t['inputSchema']} for t in desk_.TOOLS + ([bench.ASK] if more else [])]
         if cfg.web:
             s.tools += [{'type': 'web_search_20250305' if old else 'web_search_20260318', 'name': 'web_search', 'max_uses': 4},
                         {'type': 'web_fetch_20250910' if old else 'web_fetch_20260318', 'name': 'web_fetch', 'max_uses': 3}]
@@ -119,13 +150,13 @@ class ApiBrain:
 class CodeBrain:
     """`claude -p`, kept running through the call.  Its only tools: the web, gridlink's gpib_measure and
     the call desk."""
-    def __init__(s, cfg, log=print):
-        s.cfg, s.log = cfg, log; s.note = ''; s.n = 0
+    def __init__(s, cfg, log=print, desk=None):
+        more = bench_part(desk); s.cfg, s.log = cfg, log; s.note = ''; s.n = 0
         d = os.path.expanduser('~/.cache/gridvoice'); os.makedirs(d, mode=0o700, exist_ok=True)
         try: os.unlink(os.path.join(d, '.mcp.json'))
         except FileNotFoundError: pass
         mcp.write_mcp_json(d, bench_socket(cfg))
-        phone_mcp.register(d, desk_.sock_path())
+        phone_mcp.register(d, desk_.sock_path(), 'phone')
         web = 'WebSearch,WebFetch' if cfg.web else ''
         env = dict(os.environ)
         if not cfg.term_api_key:                    # (the plan is not to bill the API instead: as in gridlink's Term)
@@ -134,10 +165,10 @@ class CodeBrain:
         others = ','.join('mcp__grid__' + t['name'] for t in mcp.TOOLS if t['name'] not in may)     # (nobody can approve them)
         cmd = resolve(shlex.split(cfg.term_command)) + [
             '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
-            '--include-partial-messages', '--no-session-persistence', '--model', cfg.voice_model, '--system-prompt', prompt(cfg),
+            '--include-partial-messages', '--no-session-persistence', '--model', cfg.voice_model, '--system-prompt', prompt(cfg) + more,
             '--tools', web, '--strict-mcp-config', '--mcp-config', os.path.join(d, '.mcp.json'),
-            '--allowedTools', ','.join(filter(None, [web] + ['mcp__grid__' + t for t in may] + ['mcp__phone__' + t['name'] for t in desk_.TOOLS])),
-            '--disallowedTools', others]
+            '--allowedTools', ','.join(filter(None, [web] + ['mcp__grid__' + t for t in may] + ['mcp__phone__' + t['name'] for t in desk_.TOOLS + ([bench.ASK] if more else [])])),
+            '--disallowedTools', others + ('' if more else ',mcp__phone__ask_bench')]
         s.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=d, env=env)
 
     def _send(s, d): s.p.stdin.write(json.dumps(d).encode() + b'\n'); s.p.stdin.flush()
@@ -187,4 +218,4 @@ class CodeBrain:
 def make_brain(cfg, desk, log=print):
     how = cfg.brain
     if how == 'auto': how = 'api' if cfg.api_key else 'plan'
-    return ApiBrain(cfg, desk) if how == 'api' else CodeBrain(cfg, log)
+    return ApiBrain(cfg, desk) if how == 'api' else CodeBrain(cfg, log, desk)

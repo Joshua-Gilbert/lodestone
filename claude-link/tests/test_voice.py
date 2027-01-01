@@ -5,7 +5,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'
 import numpy as np
 import json, subprocess
 from gridlink import mcp, wireless
-from gridvoice import brain, call, desk, modem, phone_mcp, port
+from gridvoice import bench, brain, call, desk, modem, phone_mcp, port
 from gridvoice.config import Config
 from fake_anthropic import FakeAnthropic, reply
 
@@ -364,7 +364,7 @@ def test_claude_code_has_the_tools():
     v = mcp.ToolServer(sock, k, log=lambda *a: None).start()
     o = talk({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {}}, {'jsonrpc': '2.0', 'method': 'notifications/initialized'},
              {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'}, call_); v.stop()
-    assert len(o) == 3 and len(o[1]['result']['tools']) == 5 and 'It will ring now' in o[2]['result']['content'][0]['text'], o
+    assert len(o) == 3 and [t['name'] for t in o[1]['result']['tools']][5:] == ['phone_reply'] and 'It will ring now' in o[2]['result']['content'][0]['text'], o
     assert k.calls[0]['message'] == 'done'
 
 
@@ -380,6 +380,93 @@ def test_hung_up_mid_reply():
     b.start(); b.talk(); b.until(lambda: len(b.box.played) > 12000); b.box.hang_up()
     b.until(lambda: any('hung up' in l for l in b.logs)); assert not b.phone.play and b.box.state == 'idle'
     b.start(); assert b.speak.said[-1] == 'Hello, this is Claude.'; b.close()
+
+
+def linked(b):
+    """The session at the bench, listening; -> (the link, listen() in a thread: what it printed)"""
+    b.desk.link = bench.Link(b.dir.name + '/bench.sock', b.log).start(); return b.desk.link
+
+
+def listener(l):
+    got = []; n = l.there(); threading.Thread(target=bench.listen, args=(l.path, got.append), daemon=True).start()
+    end = time.monotonic() + 5
+    while l.there() != 'waiting' and not got: assert time.monotonic() < end; time.sleep(0.01)
+    return got
+
+
+def test_bench_asks_and_answers():
+    b = Bench(['set the supply to five volts', 'what time is it'], [
+        reply(('tool', 'ask_bench', {'request': 'PS5010 positive to 5 V, 100 mA'})), reply(('text', 'It is in hand.')),
+        reply(('text', 'It is ten.')), reply(('text', 'The supply is at five volts.'))])
+    l = linked(b); got = listener(l); b.start(); b.talk(); b.until(lambda: 'It is in hand.' in b.speak.said and got)
+    assert 'REQUEST 1' in got[0] and 'PS5010 positive to 5 V, 100 mA' in got[0] and '"set the supply to five volts"' in got[0], got
+    assert 'colleague' in b.api.requests[0]['system'] and 'ask_bench' in [t['name'] for t in b.api.requests[0]['tools']]
+    b.quiet(); b.talk(); b.until(lambda: 'It is ten.' in b.speak.said); b.quiet()         # (talk goes on meanwhile)
+    assert 'in a moment' in do(b.desk, 'phone_reply', request=1, words='Set; the meter reads 5.001 V.')
+    b.until(lambda: 'The supply is at five volts.' in b.speak.said)
+    m = b.api.requests[3]['messages'][-1]['content']; assert '5.001 V' in m and 'request 1' in m, m
+    assert do(b.desk, 'phone_reply', request=1, words='again').startswith('!'); b.quiet(); assert not l.news
+    got = listener(l); b.box.hang_up(); b.until(lambda: got)
+    assert 'CALL IS OVER' in got[0] and 'They: what time is it' in got[0] and 'Claude: The supply is at five volts.' in got[0], got
+    l.stop(); b.close()
+
+
+def test_bench_answer_survives():
+    """Claude can't be reached: the answer is read out as it came.  Hung up: it waits for the next call."""
+    b = Bench([], [reply(('text', 'The sweep is done.'))]); l = linked(b); l.left = l.now(); real = b.api.messages.stream
+    b.start(); l.ask('a sweep'); l.ask('a plot'); b.api.messages.stream = lambda **k: 1 / 0
+    do(b.desk, 'phone_reply', request=1, words='It is plotted.'); b.until(lambda: 'From the bench: It is plotted.' in b.speak.said); b.quiet()
+    b.api.messages.stream = real; b.box.hang_up(); b.until(lambda: any('hung up' in x for x in b.logs))
+    assert 'hung up' in do(b.desk, 'phone_reply', request=2, words='Swept.'); time.sleep(1.2); assert l.news
+    b.start(); b.until(lambda: 'The sweep is done.' in b.speak.said); b.quiet(); b.until(lambda: not l.news); l.stop(); b.close()
+
+
+def test_bench_nobody_there():
+    b = Bench(['hello'], [reply(('text', 'Hi.'))]); l = linked(b)
+    b.start(); b.talk(); b.until(lambda: 'Hi.' in b.speak.said); r = b.api.requests[0]
+    assert 'colleague' not in r['system'] and 'ask_bench' not in [t['name'] for t in r['tools']]
+    assert 'not listening' in do(b.desk, 'ask_bench', request='x') and not l.out
+    b.desk.link = None; assert 'not linked' in do(b.desk, 'ask_bench', request='x'); l.stop(); b.close()
+
+
+def test_bench_listener():
+    d = tempfile.mkdtemp(); t = [1000.0]; l = bench.Link(d + '/b.sock', lambda *a: None, lambda: t[0]).start()
+    p = subprocess.Popen([sys.executable, '-c', 'from gridvoice import bench; bench.listen(%r)' % l.path], stdout=subprocess.PIPE, text=True,
+                         cwd=os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'), env=dict(os.environ, CLAUDE_CODE_SESSION_ID='s-1'))
+    end = time.monotonic() + 10
+    while l.there() != 'waiting': assert time.monotonic() < end; time.sleep(0.02)
+    assert l.session == 's-1'; p.kill(); p.wait(); end = time.monotonic() + 5
+    while l.there(): assert time.monotonic() < end, 'a dead listener counted'; time.sleep(0.02)
+    one = listener(l); two = []; threading.Thread(target=bench.listen, args=(l.path, two.append), daemon=True).start()
+    end = time.monotonic() + 5
+    while not one: assert time.monotonic() < end; time.sleep(0.02)
+    assert 'Another session' in one[0]; time.sleep(0.1); l.ask('a'); end = time.monotonic() + 5
+    while not two: assert time.monotonic() < end; time.sleep(0.02)
+    assert 'REQUEST 1' in two[0] and l.there() == 'busy' and 'busy' in l.ask('b'); t[0] += bench.BUSY + 1; assert not l.there()
+    three = []; bench.listen(l.path, three.append); assert 'REQUEST 2' in three[0]; l.stop()
+    none = []; assert bench.listen(d + '/nobody.sock', none.append) == 1 and 'not running' in none[0]
+
+
+def test_bench_context():
+    d = tempfile.mkdtemp(); os.makedirs(d + '/p'); L = [
+        {'type': 'user', 'origin': {'kind': 'human'}, 'message': {'content': 'dump the cal'}},
+        {'type': 'user', 'origin': {'kind': 'task-notification'}, 'message': {'content': 'NOISE'}},
+        {'type': 'user', 'message': {'content': [{'type': 'tool_result', 'content': 'NOISE'}]}},
+        {'type': 'assistant', 'message': {'content': [{'type': 'thinking', 'thinking': 'NOISE'}]}},
+        {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'It is\nsaved.'}]}},
+        {'type': 'user', 'isMeta': True, 'message': {'content': 'NOISE'}}]
+    with open(d + '/p/s-1.jsonl', 'w') as f: f.write('\n'.join(map(json.dumps, L)) + '\n{"cut sho')
+    assert bench.context('s-1', d) == 'They: dump the cal\nClaude: It is saved.', bench.context('s-1', d)
+    assert bench.context('../p/s-1', d) == '' and bench.context(None, d) == '' and bench.context('s-2', d) == ''
+    assert bench.tail([('user', 'a' * 50), ('user', 'b' * 50)], 60) == 'They: ' + 'b' * 50
+
+
+def test_phone_side_tools():
+    for side, has, no in (('phone', 'ask_bench', 'phone_reply'), (None, 'phone_reply', 'ask_bench')):
+        e = phone_mcp.entry('/none', side); p = subprocess.run([e['command']] + e['args'], capture_output=True, text=True, env=dict(os.environ, **e['env']),
+            input=json.dumps({'id': 1, 'method': 'initialize'}) + '\n' + json.dumps({'id': 2, 'method': 'tools/list'}) + '\n')
+        i, t = [json.loads(x)['result'] for x in p.stdout.splitlines()]; n = [x['name'] for x in t['tools']]
+        assert has in n and no not in n and ('--listen' in i['instructions']) == (side is None), (side, n)
 
 
 if __name__ == '__main__':
