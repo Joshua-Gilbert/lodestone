@@ -1,0 +1,4 @@
+# gridvoice (Claude on the telephone), on top of requirements.txt: venv/bin/pip install -r requirements-voice.txt
+sherpa-onnx==2.0.4
+piper-tts==1.9.2
+numpy

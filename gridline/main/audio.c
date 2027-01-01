@@ -3,6 +3,7 @@
 // step, a 10 ms block at a time, so the tone follows the line's state within a block or two.
 #include <math.h>
 #include <stdio.h>
+#include "aec.h"
 #include "board.h"
 #include "driver/i2s_std.h"
 #include "dtmf.h"
@@ -15,6 +16,7 @@
 #include "modem.h"
 #include "sdkconfig.h"
 #include "tonegen.h"
+#include "vlink.h"
 
 static const char *TAG = "audio";
 static i2s_chan_handle_t tx, rx;
@@ -82,6 +84,36 @@ static void modem_block(const int16_t *in, int16_t *out, int n)
     modem_snr = modem.ctx && modem.state == MS_ONLINE && modem.baud > 300 ? (int)v22_rx_snr(&modem.rx22) : 0;
 }
 
+// A voice call's block: the computer's audio out, the line's in with our echo taken off.
+static aec_t aec;
+
+static void voice_block(int16_t *in, int16_t *out, int n)
+{
+    static int was;
+    static uint8_t up[160];
+    static int nup;
+    if (voice_flush || voice_on != was) {
+        xStreamBufferReset(to_line);
+        if (voice_on != was) {
+            xStreamBufferReset(from_line);
+            if (voice_on) aec_call(&aec);
+            nup = 0;
+        }
+        was = voice_on;
+        voice_flush = 0;
+    }
+    if (!was) return;
+    uint8_t d[GL_BLOCK];
+    size_t got = xStreamBufferReceive(to_line, d, (size_t)n, 0);
+    for (int k = 0; k < n; k++) out[k] = k < (int)got ? ulaw_to(d[k]) : 0;
+    aec_run(&aec, out, in, in, n);
+    voice_erle = (int)aec_erle(&aec);
+    for (int k = 0; k < n; k++) {
+        up[nup++] = ulaw_from(in[k]);
+        if (nup == (int)sizeof up) { xStreamBufferSend(from_line, up, sizeof up, 0); nup = 0; }
+    }
+}
+
 static void audio_task(void *arg)
 {
     static int16_t in[GL_BLOCK * 2], out[GL_BLOCK * 2], mono[GL_BLOCK], tone[GL_BLOCK];
@@ -89,6 +121,7 @@ static void audio_task(void *arg)
     static tonegen_t tg;
     dtmf_init(&dt, GL_RATE, NULL);
     tonegen_init(&tg, GL_RATE);
+    aec_init(&aec);
     int trim = tone_trim, busy = busy_boost;
     tonegen_set_trim(&tg, trim);
     tonegen_set_busy(&tg, busy);
@@ -102,16 +135,18 @@ static void audio_task(void *arg)
         const int ch = in_right ? 1 : 0;
         for (int k = 0; k < n; k++) mono[k] = in[2 * k + ch];
 
-        char keys[4];
-        int m = modem_on ? 0 : dtmf_feed(&dt, mono, n, keys, 4);
-        for (int j = 0; j < m; j++) xQueueSend(digit_q, &keys[j], 0);
-        keys_in_sec += m;
-
         if (tone_trim != trim) { trim = tone_trim; tonegen_set_trim(&tg, trim); }
         if (busy_boost != busy) { busy = busy_boost; tonegen_set_busy(&tg, busy); }
         tonegen_set(&tg, (tone_id_t)tone_now);
         tonegen_fill(&tg, tone, n);
         modem_block(mono, tone, n);                 // (in the tone's place)
+        voice_block(mono, tone, n);                 // (likewise; and takes our echo out of mono)
+
+        char keys[4];
+        int m = modem_on ? 0 : dtmf_feed(&dt, mono, n, keys, 4);
+        for (int j = 0; j < m; j++) xQueueSend(digit_q, &keys[j], 0);
+        keys_in_sec += m;
+
         for (int k = 0; k < n; k++) out[2 * k] = out[2 * k + 1] = tone[k];
         size_t put = 0;
         i2s_channel_write(tx, out, (size_t)n * 4, &put, portMAX_DELAY);

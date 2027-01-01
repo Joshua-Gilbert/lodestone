@@ -336,6 +336,29 @@ Grandstream HT802 and Asterisk) or a null-modem cable on COM2 (`SERLINK
 /P:2`, 19200 baud), with `gridlink --bridge modem` or `--bridge serial` on
 the Pi. CLAUDE.COM runs unchanged on it. See `../docs/serial-link.md`.
 
+## On the telephone
+
+With GRIDLINE (`gridline/`), dial **252** on the phone and talk to Claude. It can search the web, take readings from
+the bench instruments, and ring you back. Talk over it, or press `*`, and it stops.
+
+```
+cd ~/gridlink
+venv/bin/pip install -r requirements-voice.txt
+venv/bin/python -m gridvoice --setup       # the speech models, about 250 MB
+venv/bin/python -m gridvoice               # then dial 252
+sudo systemctl enable --now gridvoice      # to leave it running
+```
+
+- **Settings:** `[voice]` in `config.toml`. It uses the API key if there is one, else Claude Code on your plan.
+- **The port:** gridvoice needs GRIDLINE's USB port to itself, so gridlink can't use `--bridge gridline` meanwhile, and
+  the GRiD's calls to 300 ring unanswered. gridlink on the GPIB bridge isn't affected.
+- **Hearing and speaking** run on the Pi (Moonshine and Piper). Claude gets the text, not the sound.
+- **Readings** go through gridlink, so the GRiD must be running `CLAUDE /T`, and only the addresses in
+  `[permissions] measure` can be asked. It can't change a setting, run a program or write a file.
+- **Callbacks** are kept in `~/gridlink/voice-callbacks.json`. An unanswered one is tried twice more, 5 minutes apart.
+
+`tests/test_voice.py` runs it against a model of the box, with hearing, speaking and Claude scripted.
+
 ## Speed
 
 Measured on the 1520 (Lodestone, CLAUDE /T, the Pico 2 bridge), with
@@ -465,6 +488,8 @@ every byte checked.
   (chat, Term or web), `mcp.py` (the MCP server and its socket). Pictures:
   `picture.py` (the encoder, dithering), `plot.py` (plots in one bit),
   `plotview.py` (what's shown and the clicks), `gridfont.py` (the GRiD's font)
+- `gridvoice/` - Claude on GRIDLINE's telephone: `port.py` (the box's voice link), `speech.py` (hearing and
+  speaking), `brain.py` (the API, or Claude Code), `call.py` (the conversation, interruptions, callbacks)
 - `gridfox/` - Firefox as text for `CLAUDE /W`: `marionette.py` (Firefox's
   remote control), `extract.js` / `act.js` (run in the page), `page.py`
   (80-column layout), `app.py` (the screen and keys)

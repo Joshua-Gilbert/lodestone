@@ -3,25 +3,26 @@
 #include <stdio.h>
 #include <string.h>
 
-// The spec's dial plan so far: 300 is the modem, and 252 (Claude, stage 5) rings with nobody to answer yet.  201, the line's own number in docs/serial-link.md, is busy, as calling yourself is: it gives the
-// GRiD's X4 a busy tone to find.  Any other number ends after a short gap and will go out through the cell phone
+// The spec's dial plan so far: 300 is the modem, and 252 is Claude, who answers when a computer runs the voice calls
+// (vlink.h) and rings on otherwise.  201, the line's own number in docs/serial-link.md, is busy, as calling yourself
+// is: it gives the GRiD's X4 a busy tone to find.  Any other number ends after a short gap and will go out through the cell phone
 // (stage 4); for now it gets reorder.
 const plan_entry_t line_default_plan[] = {
     {"300", ROUTE_MODEM, "modem"},
-    {"252", ROUTE_RINGBACK, "Claude voice (stage 5)"},
+    {"252", ROUTE_VOICE, "Claude"},
     {"201", ROUTE_BUSY, "this line"},
     {NULL, 0, NULL},
 };
 
 static const char *const state_names[LS_COUNT] = {
-    "idle", "ringing", "dialtone", "digits", "ringback", "data", "busy", "reorder", "answered", "lockout",
+    "idle", "ringing", "dialtone", "digits", "ringback", "data", "voice", "busy", "reorder", "answered", "lockout",
 };
 
 const char *line_state_name(line_state_t s) { return (unsigned)s < LS_COUNT ? state_names[s] : "?"; }
 
 const char *line_route_name(route_t r)
 {
-    return r == ROUTE_RINGBACK ? "ringback" : r == ROUTE_BUSY ? "busy" : r == ROUTE_MODEM ? "modem" : "reorder";
+    return r == ROUTE_RINGBACK ? "ringback" : r == ROUTE_BUSY ? "busy" : r == ROUTE_MODEM ? "modem" : r == ROUTE_VOICE ? "voice" : "reorder";
 }
 
 void line_default_cfg(line_cfg_t *c)
@@ -118,7 +119,7 @@ static void route(line_t *l)
     emit(l, &e);
     l->route = r;
     l->calls = 0;
-    enter(l, r == ROUTE_RINGBACK || r == ROUTE_MODEM ? LS_RINGBACK : r == ROUTE_BUSY ? LS_BUSY : LS_REORDER);
+    enter(l, r == ROUTE_RINGBACK || r == ROUTE_MODEM || r == ROUTE_VOICE ? LS_RINGBACK : r == ROUTE_BUSY ? LS_BUSY : LS_REORDER);
 }
 
 static void digit(line_t *l, char d, char src)
@@ -127,6 +128,7 @@ static void digit(line_t *l, char d, char src)
     memset(&e, 0, sizeof e);
     e.digit = d;
     e.src = src;
+    if (l->state == LS_VOICE) { e.type = LE_DIGIT; emit(l, &e); return; }      // (for the computer)
     if (l->state != LS_DIALTONE && l->state != LS_DIGITS) {
         if (l->state != LS_IDLE && l->state != LS_RINGING) { e.type = LE_IGNORED; emit(l, &e); }
         return;
@@ -154,7 +156,22 @@ int line_ring(line_t *l, int cycles)
     }
     ring_start(&l->ring, l->now, cycles ? cycles : l->cfg.ring_cycles);
     l->trip_run = 0;
+    l->voice_rings = 0;
     enter(l, LS_RINGING);
+    return 0;
+}
+
+int line_voice_ring(line_t *l, int cycles)
+{
+    if (line_ring(l, cycles)) return -1;
+    l->voice_rings = 1;
+    return 0;
+}
+
+int line_voice_answer(line_t *l)
+{
+    if (l->state != LS_RINGBACK || l->route != ROUTE_VOICE) return -1;
+    enter(l, LS_VOICE);
     return 0;
 }
 
@@ -176,7 +193,7 @@ int line_answer(line_t *l)
 
 void line_hangup(line_t *l)
 {
-    if (l->state == LS_DATA) enter(l, LS_LOCKOUT);
+    if (l->state == LS_DATA || l->state == LS_VOICE) enter(l, LS_LOCKOUT);
 }
 
 void line_tone_override(line_t *l, int tone)
@@ -209,7 +226,7 @@ static void tick_ringing(line_t *l, int shk)
             e.type = LE_RING_TRIP;
             e.ms = l->now - l->trip_since;
             emit(l, &e);
-            enter(l, LS_ANSWERED);
+            enter(l, l->voice_rings ? LS_VOICE : LS_ANSWERED);
             return;
         }
     } else {
@@ -282,13 +299,14 @@ void line_tick(line_t *l, uint32_t now, int shk)
         if (l->cfg.interdigit_ms && now - l->t_digit >= l->cfg.interdigit_ms) route(l);
         break;
     case LS_RINGBACK:
-        if (l->route == ROUTE_MODEM) {                  // a ring is 2 s of ringback and 4 s of silence
+        if (l->route == ROUTE_MODEM || l->route == ROUTE_VOICE) {       // a ring: 2 s of ringback, 4 s of silence
             if (in_state >= (uint32_t)l->calls * 6000) {
                 e.type = LE_CALL;
+                e.route = l->route;
                 e.n = ++l->calls;
                 emit(l, &e);
             }
-            int want = l->cfg.modem_rings;
+            int want = l->route == ROUTE_MODEM ? l->cfg.modem_rings : 0;
             if (want > 0 && in_state >= (uint32_t)(want - 1) * 6000 + 2000) { line_answer(l); break; }
         }
         // fall through
@@ -317,7 +335,7 @@ int line_event_format(const line_event_t *e, char *buf, size_t n)
         return snprintf(buf, n, "%u.%03u NUMBER %s -> %s (%s)", s, ms, e->number, line_route_name(e->route),
                         e->what ? e->what : "");
     }
-    case LE_CALL: return snprintf(buf, n, "%u.%03u MODEM its number is ringing (%d)", s, ms, e->n);
+    case LE_CALL: return snprintf(buf, n, "%u.%03u %s its number is ringing (%d)", s, ms, e->route == ROUTE_VOICE ? "CLAUDE" : "MODEM", e->n);
     case LE_RING: return snprintf(buf, n, "%u.%03u RING burst %d", s, ms, e->n);
     case LE_RING_TRIP: return snprintf(buf, n, "%u.%03u RING answered: stopped %u ms after SHK", s, ms, (unsigned)e->ms);
     case LE_NO_ANSWER: return snprintf(buf, n, "%u.%03u RING no answer", s, ms);

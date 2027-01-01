@@ -1,5 +1,5 @@
 // line.h -- one subscriber line: dial tone, digit collection (DTMF and pulse), the dial plan's answer as ringback,
-// busy or reorder, a data call answered by the modem, and ringing the phone with ring trip.
+// busy or reorder, a data call answered by the modem, a voice call to or from the computer, and ringing the phone with ring trip.
 //
 // line_tick() runs once a millisecond with the SLIC's SHK; it owns the hook decoder and the ring cadence, and
 // leaves the SLIC's RM and F/R levels and the tone to send in line_t.rm, .fr and .tone.  DTMF keys come from the
@@ -19,6 +19,7 @@ typedef enum {
     LS_DIGITS,          // collecting the number
     LS_RINGBACK,        // the number rings
     LS_DATA,            // the modem has answered: its audio is on the line
+    LS_VOICE,           // the computer has answered, or its call has: its audio is on the line
     LS_BUSY,
     LS_REORDER,         // a number not in the plan (outside calls come in stage 4)
     LS_ANSWERED,        // picked up while ringing
@@ -26,7 +27,7 @@ typedef enum {
     LS_COUNT
 } line_state_t;
 
-typedef enum { ROUTE_RINGBACK = 1, ROUTE_BUSY, ROUTE_REORDER, ROUTE_MODEM } route_t;
+typedef enum { ROUTE_RINGBACK = 1, ROUTE_BUSY, ROUTE_REORDER, ROUTE_MODEM, ROUTE_VOICE } route_t;
 
 typedef struct {
     const char *number;
@@ -49,7 +50,7 @@ typedef enum {
     LE_REFUSED,         // ring asked while off-hook
     LE_TIMEOUT,         // .state: the state that timed out
     LE_STATE,           // .state: entered
-    LE_CALL,            // the modem's number is ringing: .n rings so far (from 1)
+    LE_CALL,            // the modem's or the computer's number is ringing: .n rings so far (from 1), .route
     LE_IGNORED,         // .digit, .src: a digit after the number was complete
 } line_ev_type_t;
 
@@ -90,7 +91,8 @@ typedef struct {
     char digits[16];
     int ndig;
     route_t route;                  // what the number got
-    int calls;                      // rings of the modem's number so far
+    int calls;                      // rings of that number so far
+    int voice_rings;                // the ringing is the computer's call
     int tone_override;              // -1: none; else a tone_id_t from the bench
     tone_id_t tone;
     int rm, fr;
@@ -105,7 +107,9 @@ void line_dtmf(line_t *l, char key);
 int line_ring(line_t *l, int cycles);       // -> 0, or -1 (off-hook or already ringing)
 void line_ring_stop(line_t *l);
 int line_answer(line_t *l);                 // the modem picks up now -> 0, or -1 (its number isn't ringing)
-void line_hangup(line_t *l);                // the modem's end of a data call goes: silence till on-hook
+int line_voice_answer(line_t *l);           // the computer picks up -> 0, or -1 (its number isn't ringing)
+int line_voice_ring(line_t *l, int cycles); // the computer calls: LS_VOICE when the phone is picked up
+void line_hangup(line_t *l);                // the far end of a data or voice call goes: silence till on-hook
 const char *line_route_name(route_t r);
 void line_tone_override(line_t *l, int tone);   // -1 to give the tone back to the state machine
 const char *line_state_name(line_state_t s);
