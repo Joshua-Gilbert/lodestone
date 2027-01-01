@@ -77,20 +77,34 @@ static void describe(const lcd_status_t *s, char *top, char *bottom)
     route_t r;
     const char *what = "";
     bottom[0] = 0;
+    if (s->bt.pairing && (s->state == LS_IDLE || s->state == LS_LOCKOUT)) {
+        strcpy(top, s->bt.code ? "Same number?" : "Pair GRIDLINE");
+        if (s->bt.code) snprintf(bottom, 17, "%06u", (unsigned)(s->bt.code % 1000000));
+        else strcpy(bottom, "in BT settings");
+        return;
+    }
     switch (s->state) {
-    case LS_IDLE: strcpy(top, s->slic_on ? "GRIDLINE    idle" : "GRIDLINE     off"); break;
-    case LS_RINGING: snprintf(top, 17, "Ringing     %4d", s->ring_burst); break;
+    case LS_IDLE: strcpy(top, s->slic_on ? "GRIDLINE    idle" : "GRIDLINE     off");
+        if (s->missed) strcpy(bottom, "Claude called");
+        else if (s->bt.cell || s->bt.port) snprintf(bottom, 17, "BT:%s%s", s->bt.cell ? " cell" : "", s->bt.port ? " Pi" : "");
+        break;
+    case LS_RINGING:
+        snprintf(top, 17, "%-12s%4d", s->rings_for == LS_CELL ? "Cell call" : s->rings_for == LS_VOICE ? "Claude" : "Ringing", s->ring_burst);
+        if (s->rings_for == LS_CELL) snprintf(bottom, 17, "%.16s", s->bt.caller);
+        break;
     case LS_DIALTONE: strcpy(top, "Dial tone"); break;
-    case LS_DIGITS: strcpy(top, "Dialing"); snprintf(bottom, 17, "%s", s->digits); break;
+    case LS_DIGITS: strcpy(top, "Dialing"); snprintf(bottom, 17, "%.16s", s->digits); break;
     case LS_RINGBACK: case LS_BUSY: case LS_REORDER:
         line_plan_match(line_default_plan, s->digits, &r, &what);
         strcpy(top, s->state == LS_RINGBACK ? "Ringback" : s->state == LS_BUSY ? "Busy" : "Reorder");
-        snprintf(bottom, 17, "%s %s", s->digits, what);
+        snprintf(bottom, 17, "%.16s", s->digits);
+        if (*what && strlen(s->digits) < 15) snprintf(bottom + strlen(bottom), 17 - strlen(bottom), " %s", what);
         break;
     case LS_DATA:
         if (s->baud) snprintf(top, 17, "Modem %4d baud", s->baud); else strcpy(top, "Modem answering");
         break;
     case LS_VOICE: strcpy(top, "Claude"); break;
+    case LS_CELL: strcpy(top, "Cell call"); snprintf(bottom, 17, "%.16s", s->digits); break;
     case LS_ANSWERED: strcpy(top, "Answered"); break;
     case LS_LOCKOUT: strcpy(top, "Please hang up"); break;
     default: strcpy(top, "?"); break;

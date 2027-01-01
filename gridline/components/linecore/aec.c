@@ -61,7 +61,7 @@ void aec_run(aec_t *a, const int16_t *sent, const int16_t *line, int16_t *out, i
                     a->better = 0;
                     memcpy(a->w, a->l, sizeof a->w);
                     a->e_w = a->e_l;
-                    if (a->e_l < TRAINED * a->e_mic) a->trained = 1;
+                    if (a->e_l < TRAINED * a->e_mic && !a->open) a->trained = 1;    // (a person's side sends tones, too)
                 } else if (a->e_l > 2 * a->e_w) {
                     memcpy(a->l, a->w, sizeof a->l);
                     a->e_l = a->e_w;
@@ -75,7 +75,7 @@ void aec_run(aec_t *a, const int16_t *sent, const int16_t *line, int16_t *out, i
         a->fast += (ew * ew - a->fast) * (1.0f / 60);
         a->s_hold = s * s > a->s_hold ? s * s : a->s_hold * (1 - 1.0f / 300);
         float want = a->fast > 0.1f * a->y_hold + 1e-9f || a->y_hold < 1e-8f ? 1 : 0.03f;
-        if (!a->trained && a->s_hold > 1e-5f) want = 0.01f;     // till then, one at a time
+        if (!a->trained && !a->open && a->s_hold > 1e-5f) want = 0.01f;     // till then, one at a time
         a->gain += (want - a->gain) * (want > a->gain ? 0.03f : 0.004f);
         float o = ew * a->gain * 32768;
         out[k] = (int16_t)(o > 32767 ? 32767 : o < -32768 ? -32768 : lrintf(o));

@@ -81,7 +81,9 @@ class Phone:
 
     def on_event(s, e):
         w = e.split()
-        if w[0] == 'call' and w[1] == '1':
+        if w[0] == 'hello':
+            if s.state == 'gone': s.state = 'idle'      # (it tells only of changes; if the line is in use it refuses to ring)
+        elif w[0] == 'call' and w[1] == '1':
             threading.Timer(1.5, lambda: s.port.command('answer')).start()     # (one ringback)
             s.q.put(('ringing', None, 0))
         elif w[0] == 'state':

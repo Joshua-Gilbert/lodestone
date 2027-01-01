@@ -20,14 +20,15 @@ typedef enum {
     LS_RINGBACK,        // the number rings
     LS_DATA,            // the modem has answered: its audio is on the line
     LS_VOICE,           // the computer has answered, or its call has: its audio is on the line
+    LS_CELL,            // on a call through the cell phone (cell.h): its audio is on the line
     LS_BUSY,
-    LS_REORDER,         // a number not in the plan (outside calls come in stage 4)
+    LS_REORDER,         // a number not in the plan, or an outside call that can't be placed
     LS_ANSWERED,        // picked up while ringing
     LS_LOCKOUT,         // off-hook too long without hanging up: silence till on-hook
     LS_COUNT
 } line_state_t;
 
-typedef enum { ROUTE_RINGBACK = 1, ROUTE_BUSY, ROUTE_REORDER, ROUTE_MODEM, ROUTE_VOICE } route_t;
+typedef enum { ROUTE_RINGBACK = 1, ROUTE_BUSY, ROUTE_REORDER, ROUTE_MODEM, ROUTE_VOICE, ROUTE_CELL, ROUTE_PAIR } route_t;
 
 typedef struct {
     const char *number;
@@ -62,7 +63,7 @@ typedef struct {
     uint32_t ms;
     line_state_t state;
     route_t route;
-    char number[16];
+    char number[24];
     const char *what;
 } line_event_t;
 
@@ -88,11 +89,12 @@ typedef struct {
     ring_t ring;
     int trip_run;                   // SHK seen high during ringing ...
     uint32_t trip_since;            // ... since
-    char digits[16];
+    char digits[24];
     int ndig;
     route_t route;                  // what the number got
     int calls;                      // rings of that number so far
-    int voice_rings;                // the ringing is the computer's call
+    line_state_t rings_for;         // what picking up starts: LS_ANSWERED, LS_VOICE (the computer's call) or LS_CELL
+    int cell_ok;                    // a cell phone is there to take outside calls (set by the firmware)
     int tone_override;              // -1: none; else a tone_id_t from the bench
     tone_id_t tone;
     int rm, fr;
@@ -109,7 +111,10 @@ void line_ring_stop(line_t *l);
 int line_answer(line_t *l);                 // the modem picks up now -> 0, or -1 (its number isn't ringing)
 int line_voice_answer(line_t *l);           // the computer picks up -> 0, or -1 (its number isn't ringing)
 int line_voice_ring(line_t *l, int cycles); // the computer calls: LS_VOICE when the phone is picked up
-void line_hangup(line_t *l);                // the far end of a data or voice call goes: silence till on-hook
+int line_cell_ring(line_t *l);              // the cell phone rings: so does the line, till line_cell_stop()
+void line_cell_stop(line_t *l);
+void line_cell_refuse(line_t *l);           // the outside call couldn't be placed: reorder
+void line_hangup(line_t *l);                // the far end of a data, voice or cell call goes: silence till on-hook
 const char *line_route_name(route_t r);
 void line_tone_override(line_t *l, int tone);   // -1 to give the tone back to the state machine
 const char *line_state_name(line_state_t s);
