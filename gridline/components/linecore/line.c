@@ -119,6 +119,7 @@ static void route(line_t *l)
     const char *what;
     line_plan_match(l->cfg.plan, l->digits, &r, &what);
     if (r == ROUTE_CELL && !l->cell_ok) { r = ROUTE_REORDER; what = "no cell phone connected"; }
+    if (r == ROUTE_MODEM && l->cfg.modem_rings < 0) { r = ROUTE_BUSY; what = "no computer at the modem"; }
     line_event_t e;
     memset(&e, 0, sizeof e);
     e.type = LE_ROUTE;

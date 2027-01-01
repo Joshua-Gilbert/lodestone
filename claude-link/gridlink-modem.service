@@ -1,0 +1,18 @@
+[Unit]
+Description=Claude for GRiD over GRIDLINE's modem (gridlink, through gridvoice)
+After=network-online.target gridvoice.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/home/pi/gridlink
+ExecStart=/home/pi/gridlink/venv/bin/python -m gridlink --bridge gridline --port gridvoice
+Restart=always
+RestartSec=5
+Environment=PYTHONUNBUFFERED=1
+# (its own, beside the GPIB gridlink's)
+Environment=GRIDLINK_SOCKET=/home/pi/.cache/gridlink/gridlink-modem.sock
+
+[Install]
+WantedBy=multi-user.target

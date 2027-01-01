@@ -4,7 +4,7 @@
 set -e
 DEST=/home/$USER/gridlink
 mkdir -p "$DEST" ~/.config/gridlink ~/gridlink/work ~/gridlink/memories ~/gridlink/sessions
-cp -r gridlink gridfox gridvoice gridvoice.service requirements-voice.txt PROTOCOL.md README.md config.example.toml gridlink.service requirements.txt "$DEST"/ 2>/dev/null || true
+[ . -ef "$DEST" ] || cp -r gridlink gridfox gridvoice gridvoice.service gridlink-modem.service requirements-voice.txt PROTOCOL.md README.md config.example.toml gridlink.service requirements.txt "$DEST"/
 cd "$DEST"
 python3 -m venv venv
 venv/bin/pip install --upgrade pip
@@ -31,6 +31,7 @@ if [ ! -f ~/.config/gridlink/api_key ]; then
 fi
 sed "s#/home/pi#/home/$USER#g; s#User=pi#User=$USER#" gridlink.service | sudo tee /etc/systemd/system/gridlink.service >/dev/null
 sed "s#/home/pi#/home/$USER#g; s#User=pi#User=$USER#" gridvoice.service | sudo tee /etc/systemd/system/gridvoice.service >/dev/null
+sed "s#/home/pi#/home/$USER#g; s#User=pi#User=$USER#" gridlink-modem.service | sudo tee /etc/systemd/system/gridlink-modem.service >/dev/null
 sudo systemctl daemon-reload
 echo
 echo "Try it in the terminal first:   cd $DEST && venv/bin/python -m gridlink --console"

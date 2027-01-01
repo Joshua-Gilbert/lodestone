@@ -163,6 +163,12 @@ void test_line(void)
     STATE_IS(&s, LS_DATA);
     on_hook(&s);
     STATE_IS(&s, LS_IDLE);
+    s.l.cfg.modem_rings = -1;                               // nobody at the modem's port
+    off_hook(&s);
+    press(&s, "300", 100, 100);
+    STATE_IS(&s, LS_BUSY);
+    CHECK(line_answer(&s.l) == -1, "answered a busy number");
+    on_hook(&s);
     s.l.cfg.modem_rings = 2;
     off_hook(&s);
     press(&s, "300", 100, 100);
