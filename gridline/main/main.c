@@ -16,6 +16,7 @@
 #include "line.h"
 #include "modem.h"
 #include "sdkconfig.h"
+#include "store.h"
 
 QueueHandle_t digit_q, cmd_q, log_q, dte_q;
 StreamBufferHandle_t to_line, from_line;
@@ -27,6 +28,7 @@ volatile int modem_dbm0 = CONFIG_GRIDLINE_MODEM_DBM0;
 volatile int tone_now = TONE_OFF;
 volatile int level_secs;
 volatile int tone_trim = CONFIG_GRIDLINE_TONE_TRIM_DB;
+volatile int out_volume = CONFIG_GRIDLINE_DAC_VOLUME;
 volatile int busy_boost = CONFIG_GRIDLINE_BUSY_BOOST_DB;
 #if CONFIG_GRIDLINE_IN_RIGHT
 volatile int in_right = 1;
@@ -209,7 +211,10 @@ void app_main(void)
     else printf("display I2C failed to start: line power can't be checked\n");
 #endif
     if (es8388_init(bus, board.codec_addr) != ESP_OK) halt("codec setup failed");
-    es8388_set_out_volume(CONFIG_GRIDLINE_DAC_VOLUME);
+    int8_t vol = CONFIG_GRIDLINE_DAC_VOLUME;
+    if (store_start() == ESP_OK) kept("vol", &vol, sizeof vol);
+    out_volume = vol;
+    es8388_set_out_volume(vol);
     es8388_set_in_gain(CONFIG_GRIDLINE_ADC_PGA);
 
     digit_q = xQueueCreate(16, sizeof(char));

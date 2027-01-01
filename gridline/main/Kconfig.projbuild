@@ -101,7 +101,9 @@ config GRIDLINE_RING_CYCLES
 config GRIDLINE_DAC_VOLUME
     int "Codec output volume, 0-33 (30 = 0 dB, 1.5 dB steps)"
     range 0 33
-    default 33
+    default 24
+    help
+        Until 'vol N' on the console sets another, which the box keeps.
 
 config GRIDLINE_TONE_TRIM_DB
     int "Raise dial, ringback, busy and reorder tones by (dB, 0-9)"
