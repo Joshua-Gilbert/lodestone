@@ -375,6 +375,18 @@ With `port = "auto"` gridvoice uses the cable when it's there and Bluetooth when
 the cable. For the GRiD's calls to 300 without gridvoice: `gridlink --bridge gridline --port bluetooth`. The venv must be made with the
 system's Python (`/usr/bin/python3 -m venv venv`), which knows Bluetooth; some others don't.
 
+### The session at the bench
+
+The Claude on the phone is quick but can only look. It can pass work to the Claude Code session on the GRiD, which has
+the tools and the history, and go on talking until the answer comes.
+
+- **To begin:** tell Claude Code on the GRiD "listen for the phone". It runs `python -m gridvoice --listen` in the background,
+  which ends, and so wakes it, when something comes. (To have it do so by itself, say so in `~/grid/CLAUDE.md`.)
+- **What crosses:** at the start of a call, the last 6,000 letters or so of what you and the session said to each other, without
+  tool output. With a request, your own last words beside what the phone's Claude made of them. After the call, what was said.
+- **Your OK** is still given on the GRiD's screen, never by phone. Nothing is typed into the session's terminal.
+- `bench = false` under `[voice]` turns it off. `gridvoice/bench.py` has the details.
+
 ### Claude ringing you
 
 Ask for it, on the phone or in Claude Code on the GRiD: there is nothing to edit.

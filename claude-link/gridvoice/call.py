@@ -118,6 +118,7 @@ class Phone:
         finally: s.thinking = None
         s.log('Claude (%.1f s): %s' % (time.monotonic() - t0, ' '.join(said.split())))
         s.drain()
+        if s.link: s.link.heard('claude', ' '.join(s.heard_text) if s.stop.is_set() else HANGUP.sub(' ', said))
         if s.stop.is_set() and s.state == 'voice':
             return brain.cut(' '.join(s.heard_text)), False
         return False, bye
@@ -125,6 +126,8 @@ class Phone:
     def drain(s):
         """Till everything said has been heard, or they speak."""
         while (s.play or s.waiting > 160) and s.state == 'voice' and not s.stop.is_set(): time.sleep(0.05)
+
+    link = property(lambda s: getattr(s.desk, 'link', None))         # the session at the bench (bench.py)
 
     def brain(s): return s.brain_of(s.cfg, s.desk, s.log)
 
@@ -134,6 +137,8 @@ class Phone:
             try: kind, val, call = s.q.get(timeout=1)
             except queue.Empty:
                 if pending and s.state == 'voice' and not s.vad.talking: s.q.put(('more', None, s.call)); continue
+                if s.link and s.link.news and brain and s.state == 'voice' and not s.vad.talking and not s.play:
+                    s.tell_news(brain); continue
                 if brain is None and ours is None and s.state == 'idle':
                     c = s.desk.due()
                     if c: brain, ours = s.ring(c)
@@ -143,9 +148,11 @@ class Phone:
                 if kind == 'ringing' and brain is None: brain = s.brain()               # (Claude Code starts meanwhile)
                 elif kind == 'start':
                     s.stop.clear(); pending = ''
+                    if s.link: s.link.begin()
                     if ours:
                         s.log('they answered'); s.hello(call)
                         with s.lock: s.play.extend([t, a, 0] for t, a in ours['audio'])
+                        if s.link: s.link.heard('claude', ' '.join(t for t, a in ours['audio']))
                     else:
                         s.log('call'); s.say(s.cfg.greeting)
                     if brain is None: brain = s.brain()
@@ -155,12 +162,15 @@ class Phone:
                     s.gave_up(ours); brain and brain.close(); brain = ours = None
                 elif kind == 'end':
                     s.log('hung up'); ours = None; pending = ''
+                    if s.link: s.link.end()
                     if brain: brain.close(); brain = None
                 elif kind in ('said', 'more') and call == s.call and s.state == 'voice':
                     if kind == 'said':
                         t0 = time.monotonic(); text = s.hear.text(val)
                         s.log('heard (%.1f s of it, %.1f s to read): %s' % (len(val) / 16000, time.monotonic() - t0, text or '-'))
-                        if re.search(r'\w', text): pending = (pending + ' ' + text).strip()
+                        if re.search(r'\w', text):
+                            pending = (pending + ' ' + text).strip()
+                            if s.link: s.link.heard('user', text)
                     if not pending: continue
                     if not s.q.empty() or s.vad.talking: continue        # they went on: all of it at once
                     text, pending = pending, ''
@@ -192,6 +202,18 @@ class Phone:
         return ('[They have just picked up to call you, and have said nothing yet. You rang them and they didn\'t answer: %s. '
                 'Tell them in a sentence or two, then ask what they need.]' % '; '.join(
                     'at %s, to say: %s' % (clock(c['rang']), c['opening']) for c in m))
+
+    def tell_news(s, brain):
+        """An answer from the session at the bench."""
+        m = s.link.news[0]
+        try:
+            again, bye = s.turn(brain, '[From the session at the bench, on request %d (%s)%s: %s]' % (
+                m['id'], m['want'], ', not finished yet' if m['more'] else '', m['words']))
+            if again or s.state != 'voice': return              # (not a word of it was heard, or they hung up: again)
+        except Exception:
+            s.log(traceback.format_exc().rstrip()); s.stop.clear()
+            s.say('From the bench: ' + m['words'])              # (as it came, then)
+        s.link.news.popleft()
 
     def gave_up(s, ours):
         c = ours['c']; last = s.desk.unanswered(c, ' '.join(t for t, a in ours['audio']))

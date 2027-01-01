@@ -11,6 +11,7 @@ class Config(GridConfig):
         s.models = os.path.expanduser('~/gridlink/voice-models')
         s.desk_file = os.path.expanduser('~/gridlink/phone.json')
         s.greeting = 'Hello, this is Claude.'
+        s.bench = True
 
     def apply(s, d):
         GridConfig.apply(s, d)
@@ -22,3 +23,5 @@ class Config(GridConfig):
         if not 0.05 <= s.volume <= 2: raise SystemExit('[voice] volume must be from 0.05 to 2, not %r' % v['volume'])
         if 'models' in v: s.models = os.path.expanduser(v['models'])
         s.greeting = v.get('greeting', s.greeting)
+        s.bench = v.get('bench', s.bench)
+        if not isinstance(s.bench, bool): raise SystemExit('[voice] bench must be true or false, not %r' % v['bench'])

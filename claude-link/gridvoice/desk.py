@@ -194,11 +194,21 @@ class Desk:
     # ---- the tools -------------------------------------------------------------------------------------------
     def call(s, tool, a):
         """For mcp.ToolServer and the phone's own Claude -> (content, failed)"""
+        if tool in ('ask_bench', 'phone_reply'):
+            try: return [mcp.text(s.t_bench(tool, a))], False
+            except ValueError as e: return [mcp.text(str(e))], True
         f = {'phone_call': s.t_call, 'phone_alarm': s.t_alarm, 'phone_rules': s.t_rules, 'phone_list': s.t_list,
              'phone_cancel': s.t_cancel}.get(tool)
         if not f: return [mcp.text('no tool %s' % tool)], True
         try: return [mcp.text(f(a))], False
         except ValueError as e: return [mcp.text(str(e))], True
+
+    link = None                     # the session at the bench (bench.Link), when the phone may pass work to it
+
+    def t_bench(s, tool, a):
+        if s.link is None: raise ValueError('The phone is not linked to the session at the bench ([voice] bench).')
+        if tool == 'ask_bench': return s.link.ask(words(a, 'request', 2000))
+        return s.link.reply(int(number(a, 'request', 1, 1e9, 0)), words(a, 'words', 2000), a.get('more_to_come') is True)
 
     def said_when(s, c):
         t = s.when(c); late = t > max(c['at'], s.now()) + 1

@@ -20,7 +20,11 @@ def main(argv=None):
     ap.add_argument('--model', help='opus, sonnet, haiku or a model id'); ap.add_argument('--speak', help='the voice')
     ap.add_argument('--ring', metavar='TEXT', help='ring the phone through a running gridvoice, and say this')
     ap.add_argument('--urgent', action='store_true', help='with --ring: in quiet hours too')
+    ap.add_argument('--listen', action='store_true', help='for Claude Code at the bench: wait for work from the phone')
     a = ap.parse_args(argv)
+    if a.listen:
+        from .bench import listen
+        sys.exit(listen())
     if a.ring:
         from .phone_mcp import ask
         r = ask('phone_call', {'message': a.ring, 'urgent': a.urgent})
@@ -51,13 +55,14 @@ def main(argv=None):
     from .call import Phone
     from .modem import Modem
     from .port import Port
-    from . import brain, desk as desk_, phone_mcp
+    from . import bench, brain, desk as desk_, phone_mcp
     from gridlink import mcp
     log('loading the speech models')
     hear, speaker = speech.engines(cfg)
     speaker.say('Ready.')                           # (the first is slow)
     port = Port(cfg.voice_port, None, None, log)
     desk = desk_.Desk(cfg.desk_file, lambda address, command: brain.measure(cfg, address, command), log)
+    if cfg.bench: desk.link = bench.Link(log=log).start()
     mcp.ToolServer(desk_.sock_path(), desk, log=log).start()
     try:
         if phone_mcp.register(os.path.expanduser(cfg.term_dir), desk_.sock_path()): log('gave Claude Code the phone tools (%s/.mcp.json)' % cfg.term_dir)
