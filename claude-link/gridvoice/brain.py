@@ -6,6 +6,7 @@
 """
 import json, os, re, shlex, subprocess, threading, time
 from gridlink import mcp
+from gridlink.term import resolve
 from . import desk as desk_, phone_mcp
 
 PROMPT = """You are Claude, talking with %(user)s on the telephone. They are on a Western Electric 2500 desk phone in \
@@ -131,7 +132,7 @@ class CodeBrain:
             for k in ('ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'): env.pop(k, None)
         may = ['gpib_measure', 'grid_info']
         others = ','.join('mcp__grid__' + t['name'] for t in mcp.TOOLS if t['name'] not in may)     # (nobody can approve them)
-        cmd = shlex.split(cfg.term_command) + [
+        cmd = resolve(shlex.split(cfg.term_command)) + [
             '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
             '--include-partial-messages', '--no-session-persistence', '--model', cfg.voice_model, '--system-prompt', prompt(cfg),
             '--tools', web, '--strict-mcp-config', '--mcp-config', os.path.join(d, '.mcp.json'),

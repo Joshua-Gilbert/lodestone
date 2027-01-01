@@ -127,6 +127,19 @@ def test_finds_the_box():
         else: assert 0, 'it took one'
 
 
+def test_claude_code_found_by_a_service():
+    with tempfile.TemporaryDirectory() as home:
+        there = os.path.join(home, '.local', 'bin'); os.makedirs(there); exe = os.path.join(there, 'claude')
+        with open(exe, 'w') as f: f.write('#!/bin/sh\nexec /bin/cat >/dev/null\n')
+        os.chmod(exe, 0o755)
+        old = {k: os.environ.get(k) for k in ('HOME', 'PATH')}
+        os.environ.update(HOME=home, PATH='/usr/bin:/bin')
+        try:
+            from gridvoice.config import Config as VoiceConfig
+            b = brain.CodeBrain(VoiceConfig(), lambda *a: None); assert b.p.args[0] == exe, b.p.args[0]; b.close()
+        finally: os.environ.update({k: v for k, v in old.items() if v is not None})
+
+
 def test_wireless():
     import socket, types
     from gridlink import wireless as w
