@@ -6,6 +6,7 @@
 """
 import json, os, re, shlex, subprocess, threading, time
 from gridlink import mcp
+from . import desk as desk_, phone_mcp
 
 PROMPT = """You are Claude, talking with %(user)s on the telephone. They are on a Western Electric 2500 desk phone in \
 an electronics workshop, connected through GRIDLINE, a small telephone exchange they built. It is %(now)s.
@@ -24,12 +25,13 @@ You can:
 - search the web and read pages;
 - read %(user)s's bench instruments, if the GRiD computer they are connected to is running its Claude program. You \
 can only take readings, never change a setting. The bus: %(bus)s. Addresses you may query: %(measure)s.
-- ring them back later: put <callback minutes="10">what to check or say then</callback> at the end of your reply. You \
-get those words back when the time comes, before the phone rings. It rings a real bell in their workshop, so only when \
-they ask for it or agree to it, and tell them when you will call.
+- ring them later, or now and then: phone_call for a call back (in_minutes), phone_alarm to watch an instrument and ring \
+if a reading goes out of range, phone_rules for quiet hours and the like, phone_list, phone_cancel. It is a real bell in \
+their workshop, so only what they ask for. Before you set or change anything, say back what you understood, numbers and \
+units too, and wait for their yes: speech recognition mishears numbers. Cancelling and listing need no yes.
 - hang up: put <hangup/> at the end of your reply, once you have both said goodbye."""
 
-CONTROL = re.compile(r'<callback\s+minutes="?([\d.]+)"?\s*>(.*?)</callback>|<hangup\s*/?>', re.S | re.I)
+HANGUP = re.compile(r'<hangup\s*/?>', re.I)
 
 
 def prompt(cfg):
@@ -52,24 +54,30 @@ def bench_socket(cfg):
                              '/run/user/%d/gridlink.sock' % os.getuid()) if os.path.exists(p)), first)
 
 
+def measure(cfg, address, command):
+    """gridlink's gpib_measure -> (the reply, failed)"""
+    r = mcp.call_gridlink(bench_socket(cfg), 'gpib_measure', {'address': address, 'command': command})
+    return ' '.join(c.get('text', '') for c in r.get('content', [])), bool(r.get('isError'))
+
+
 class ApiBrain:
-    def __init__(s, cfg, client=None):
-        s.cfg = cfg; s.history = []; s.system = prompt(cfg)
+    def __init__(s, cfg, desk, client=None):
+        s.cfg, s.desk = cfg, desk; s.history = []; s.system = prompt(cfg)
         if client is None:
             import anthropic
             client = anthropic.Anthropic(api_key=cfg.api_key, max_retries=2, timeout=60)
         s.client = client
         old = cfg.voice_model.startswith('claude-haiku')
-        s.tools = [MEASURE]
+        s.tools = [MEASURE] + [{'name': t['name'], 'description': t['description'], 'input_schema': t['inputSchema']} for t in desk_.TOOLS]
         if cfg.web:
             s.tools += [{'type': 'web_search_20250305' if old else 'web_search_20260318', 'name': 'web_search', 'max_uses': 4},
                         {'type': 'web_fetch_20250910' if old else 'web_fetch_20260318', 'name': 'web_fetch', 'max_uses': 3}]
 
     def _tool(s, b):
-        if b.name != 'bench_measure': return 'no such tool', True
         a = dict(b.input or {})
-        r = mcp.call_gridlink(bench_socket(s.cfg), 'gpib_measure', {'address': a.get('address'), 'command': a.get('command')})
-        return ' '.join(c.get('text', '') for c in r.get('content', [])), bool(r.get('isError'))
+        if b.name == 'bench_measure': return measure(s.cfg, a.get('address'), a.get('command'))
+        out, bad = s.desk.call(b.name, a)
+        return ' '.join(c['text'] for c in out), bad
 
     def ask(s, text, on_text, stop):
         s.asked = text; s.mark = len(s.history)
@@ -108,13 +116,15 @@ class ApiBrain:
 
 
 class CodeBrain:
-    """`claude -p`, kept running through the call.  Its only tools: the web, and gridlink's gpib_measure."""
+    """`claude -p`, kept running through the call.  Its only tools: the web, gridlink's gpib_measure and
+    the call desk."""
     def __init__(s, cfg, log=print):
         s.cfg, s.log = cfg, log; s.note = ''; s.n = 0
         d = os.path.expanduser('~/.cache/gridvoice'); os.makedirs(d, mode=0o700, exist_ok=True)
         try: os.unlink(os.path.join(d, '.mcp.json'))
         except FileNotFoundError: pass
         mcp.write_mcp_json(d, bench_socket(cfg))
+        phone_mcp.register(d, desk_.sock_path())
         web = 'WebSearch,WebFetch' if cfg.web else ''
         env = dict(os.environ)
         if not cfg.term_api_key:                    # (the plan is not to bill the API instead: as in gridlink's Term)
@@ -125,7 +135,7 @@ class CodeBrain:
             '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose',
             '--include-partial-messages', '--no-session-persistence', '--model', cfg.voice_model, '--system-prompt', prompt(cfg),
             '--tools', web, '--strict-mcp-config', '--mcp-config', os.path.join(d, '.mcp.json'),
-            '--allowedTools', ','.join(filter(None, [web] + ['mcp__grid__' + t for t in may])),
+            '--allowedTools', ','.join(filter(None, [web] + ['mcp__grid__' + t for t in may] + ['mcp__phone__' + t['name'] for t in desk_.TOOLS])),
             '--disallowedTools', others]
         s.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=d, env=env)
 
@@ -173,7 +183,7 @@ class CodeBrain:
         except subprocess.TimeoutExpired: s.p.kill(); s.p.wait()
 
 
-def make_brain(cfg, log=print):
+def make_brain(cfg, desk, log=print):
     how = cfg.brain
     if how == 'auto': how = 'api' if cfg.api_key else 'plan'
-    return ApiBrain(cfg) if how == 'api' else CodeBrain(cfg, log)
+    return ApiBrain(cfg, desk) if how == 'api' else CodeBrain(cfg, log)

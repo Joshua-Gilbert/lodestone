@@ -339,7 +339,7 @@ the Pi. CLAUDE.COM runs unchanged on it. See `../docs/serial-link.md`.
 ## On the telephone
 
 With GRIDLINE (`gridline/`), dial **252** on the phone and talk to Claude. It can search the web, take readings from
-the bench instruments, and ring you back. Talk over it, or press `*`, and it stops.
+the bench instruments, and ring you. Talk over it, or press `*`, and it stops.
 
 ```
 cd ~/gridlink
@@ -355,7 +355,26 @@ sudo systemctl enable --now gridvoice      # to leave it running
 - **Hearing and speaking** run on the Pi (Moonshine and Piper). Claude gets the text, not the sound.
 - **Readings** go through gridlink, so the GRiD must be running `CLAUDE /T`, and only the addresses in
   `[permissions] measure` can be asked. It can't change a setting, run a program or write a file.
-- **Callbacks** are kept in `~/gridlink/voice-callbacks.json`. An unanswered one is tried twice more, 5 minutes apart.
+
+### Claude ringing you
+
+Ask for it, on the phone or in Claude Code on the GRiD: there is nothing to edit.
+
+- "Ring me when this build finishes." Claude Code has `phone_` tools once gridvoice has run (they go into
+  `~/grid/.mcp.json`; restart Claude Code after the first time). The Claude on the phone gets what it was told, and can
+  look into it with you.
+- "Call me if the five volt rail drops below 4.9, and check every minute." The Pi takes the readings itself, with one
+  query to an address in `[permissions] measure`, and rings after two in a row beyond the limit; then not again until it has
+  been back in range. It takes a reading before it agrees, and rings too if it can't get one for 5 minutes.
+- "No calls after ten." "Alarms can ring at any time." "What alarms are set?" "Cancel the oven one."
+
+On the phone, Claude says back what it understood before it sets anything. To begin with: quiet hours from 22:00 to
+08:00 (calls wait; urgent ones ring), at most 4 calls an hour, 5 rings. A call nobody answers is tried twice more, 5
+minutes apart; after that you hear about it the next time you dial 252. When you pick up, Claude lets you say hello first.
+
+From a script: `venv/bin/python -m gridvoice --ring "The backup failed"` (`--urgent` for quiet hours too).
+
+It is all kept in `~/gridlink/phone.json`.
 
 `tests/test_voice.py` runs it against a model of the box, with hearing, speaking and Claude scripted.
 
@@ -489,7 +508,8 @@ every byte checked.
   `picture.py` (the encoder, dithering), `plot.py` (plots in one bit),
   `plotview.py` (what's shown and the clicks), `gridfont.py` (the GRiD's font)
 - `gridvoice/` - Claude on GRIDLINE's telephone: `port.py` (the box's voice link), `speech.py` (hearing and
-  speaking), `brain.py` (the API, or Claude Code), `call.py` (the conversation, interruptions, callbacks)
+  speaking), `brain.py` (the API, or Claude Code), `call.py` (the conversation, interruptions, Claude's own
+  calls), `desk.py` (when to ring, and alarms), `phone_mcp.py` (its tools for Claude Code)
 - `gridfox/` - Firefox as text for `CLAUDE /W`: `marionette.py` (Firefox's
   remote control), `extract.js` / `act.js` (run in the page), `page.py`
   (80-column layout), `app.py` (the screen and keys)
