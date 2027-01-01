@@ -4,7 +4,7 @@
 set -e
 DEST=/home/$USER/gridlink
 mkdir -p "$DEST" ~/.config/gridlink ~/gridlink/work ~/gridlink/memories ~/gridlink/sessions
-cp -r gridlink gridfox gridvoice gridvoice.service gridlink-modem.service requirements-voice.txt PROTOCOL.md README.md config.example.toml gridlink.service requirements.txt "$DEST"/ 2>/dev/null || true
+[ . -ef "$DEST" ] || cp -r gridlink gridfox gridvoice gridvoice.service gridlink-modem.service requirements-voice.txt PROTOCOL.md README.md config.example.toml gridlink.service requirements.txt "$DEST"/
 cd "$DEST"
 python3 -m venv venv
 venv/bin/pip install --upgrade pip
