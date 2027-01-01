@@ -107,7 +107,7 @@ class SherpaHear:
 
 
 class PiperSpeak:
-    def __init__(s, models, voice, volume=0.5):
+    def __init__(s, models, voice, volume=1.0):
         import glob
         from piper import PiperVoice
         f = glob.glob(os.path.join(local(models, voice_file(voice)), '*.onnx'))

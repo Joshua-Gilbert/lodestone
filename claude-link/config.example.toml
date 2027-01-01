@@ -38,7 +38,7 @@ brain = "auto"               # api (the key above), plan (Claude Code, signed in
 model = "sonnet"             # quicker to answer than opus
 speak = "en_US-ryan-medium"  # or en_US-joe-medium, en_US-lessac-medium, en_US-hfc_female-medium (--voices: samples)
 hear = "moonshine"           # or whisper-base, whisper-small (better with odd words, slower); --setup after a change
-volume = 0.5                 # 0.05 to 1
+volume = 1.0                 # 0.05 to 2; above 1 it starts to sound harsh
 # greeting = "Hello, this is Claude."
 # (quiet hours, alarms and the like: just ask Claude, on the phone or in Claude Code)
 
